@@ -1,0 +1,131 @@
+Historical development notes (read the current README first).
+
+CLASSIC PLUS - ITEMS EDITION
+CP01 + CP02 | v0.2.0-alpha.2-fix.2 | 30/12/2026
+EXPERIMENTAL TEST BUILD - not an engine-tested release.
+
+INSTALL:
+1. Back up your save slots and keep your previous mods.
+2. Import this ZIP in Gen1recomp. Enable Classic Plus - Items Edition.
+3. Disable old CP01 and CP02, if enabled; otherwise prices/stock may be overwritten.
+4. If using Exploration, replace R25 with compatible R26. Keep ENCOUNTER
+   SEARCH enabled for Party affinity. Configure Bag encounter effects
+   separately in DEXNAV > MOD SETTINGS > ITEMS EDITION. Do not pair this
+   build with R25 with ENCOUNTER SEARCH enabled, or with earlier Items builds.
+5. Test first on a copy/new game. No ROM, game assets, or save data are included.
+   Native Gen1recomp supports red, blue and yellow; the manifest targets these.
+   New custom items may not round-trip through original cartridge save export.
+
+FIX 2 - HIKER COLLISION:
+- Hiker in the Mt Moon Pokecenter is no longer explicitly passable.
+- Preserve the existing spawn coordinates, unique Escape Rope gift,
+  key-item rules and all Fix 1 stocks/effects.
+- The original tester confirmed the gift worked in Android; collision fix still needs
+  validation, including access around the NPC and save/reload.
+
+FIX 1 - RESTORE MART STOCK REPLACEMENT:
+- Alpha 2 accidentally regressed the Alpha 1 Fix 1 stock replacement.
+- Restore override() per map; keep all non-mart bindings and clerk metadata.
+- Enforce 10 distinct items maximum, correct order, and no Escape Rope.
+- No changes to prices, item effects, passive behavior or DexNav bridge.
+- Replace Alpha 2; same mod ID; do not enable earlier Items copies or CP01/CP02.
+
+INCLUDED CODE:
+- Rebalanced item prices and fixed HP heals (50/100/200, 75/150/300).
+- CP02 marts revised: escape rope removed from stock; Celadon 4F sells Link
+  Cord; Celadon vitamins and Indigo Plateau sell both Bottle Caps.
+- TMs retain compatibility/move metadata; return learnkept without consuming.
+  Zero price and runtime Key Item flag to prevent sale and tossing.
+- Escape Rope free, reusable, non-sellable; experimental unique gift from
+  a dynamically placed Hiker inside Mt Moon Pokecenter (needs live validation).
+- Link Cord $2500: alternative evolution from Kadabra, Machoke, Graveler,
+  Haunter. Consumed on accepted evolution, invalid target not consumed.
+- Repel steps 85/170/255, same type first then Max/Super/Repel auto reuse prompt.
+- Passive slots 1-3 of the Bag and Party. Repels reduce owned encounter weight
+  by 50/75/100%; Max Repel zero weights suppress encounters. Rare Candy exchanges
+  rarest/most common species weights, preserving native level distribution.
+  Evolution stones boost species actually evolving with that stone x3.
+- Escape Rope blocks wild escape move effects and Safari fleeing; Poké Doll
+  improves Catch Rate; Coin Case boosts trainer payout x10; Poke Flute attracts
+  caught species. These integrations are experimental on the actual engine.
+- Bottle Cap / Gold Bottle Cap: direct DV enhancement and passive wild DV
+  generation. Gold forces 15 across all four independent DVs; HP DV derived.
+  Ordinary Cap sets one random DV to 15 and others 8-15 for wild encounters.
+  Direct ordinary Cap currently improves the lowest independent DV (not yet
+  a manual selection menu). Gold direct sets all to 15. No consumption for
+  passive effects. Static/gift/trade DVs are excluded from intended scope.
+
+PROVISIONAL DESIGN VALUES:
+- Bottle Cap $5,000; Gold Bottle Cap $100,000 (not finally approved).
+  Gold display abbreviation: GOLD B.CAP for the original-style menu.
+- Poké Doll x2 catch rate capped at 255, Poké Flute x2 owned weight.
+- Standalone Party affinity one type x1.5, two x2, family x3, species x4; the best
+  category per party member; first three non-fainted slots only. These are
+  proposed parameters for Items standalone. With R26, Exploration applies
+  its existing R25 Party affinity instead.
+- Repels do not stack; strongest wins; Repel wins over opposing Flute.
+- Rare Candy ties use a stable species-ID order. At Max Repel, a completed
+  local encounter table produces no encounters.
+- Direct Bottle Cap manual DV selection is still pending.
+- Fix 4 restores the post-League Rocket merchant (Silph Co. 1F).
+  Master Ball costs $100,000, one purchase per verified complete League win.
+  Safari Ball remains in Indigo Plateau.
+
+VALIDATION:
+- Lua parse success with texluac (Lua 5.3).
+- Mock registries and hooks passed for prices, all 50 synthetic TMs,
+  stock limits, removal of Rope from marts, HP heals, Repel duration,
+  Link Cord result, Gold DV arithmetic, Rare Candy weights and Max Repel.
+- Not run on an actual Gen1recomp executable/ROM. Registry/effect dispatch,
+  NPC gift placement, key-item selling, teaching UI, escape animation,
+  Safari behavior, payout, auto-repel prompt, native saves and version
+  differences must be verified on-device.
+- First test: visit Celadon and Indigo; check both Cap items and Link Cord
+  (or a copy save with access), try a TM twice, use Rope twice in a valid
+  cave, confirm neither sells, test valid/invalid Link Cord, then use
+  passive items sequentially and check encounter behavior.
+
+See CP_EDITION_INTEGRATION.txt for preserved Alpha 2 changes and prior simulated validation.
+See CP_MARKET_FIX_VALIDATION.txt for the new regression test.
+
+Alpha 2 Fix 3: Coin Case virtual Game Corner reward.
+While the carried Coin Case occupies Bag slot 1, 2 or 3 and COIN CASE PAYOUT
+is ON, the native Game Corner slot machine's virtual coin reward was doubled in Fix 3. Fix 4 replaces that multiplier with 10x.
+Normal trainer payout multiplier remains unchanged, as do prices, wager
+amounts, chance logic, coin purchases, NPC gifts and world coin pickups.
+Native 9,999 coin cap remains. No separate setting: the existing Coin Case
+PAYOUT setting controls both passives. Gen1recomp Android validation pending.
+
+
+Alpha 2 Fix 4 - restored Rocket merchant and Coin Case x10.
+- Original historical requirements audited: Alpha 1, Alpha 1 Fix 1,
+  Alpha 2 and Alpha 2 Fix 1 through Fix 3 had a Master Ball price but no
+  functional Rocket merchant. Historical Items design notes preferred
+  Silph Co.; the first-floor lobby is the new concrete placement.
+- A single collision-enabled Team Rocket NPC appears after the League on
+  Silph Co. 1F when an accessible non-blocking tile and native sprite exist.
+  An unavailable credit or failed payment never consumes the entitlement.
+- Each confirmed, completed League win earns one cumulative purchase credit.
+  First victory counts. Credits do not expire and one is consumed only
+  when the Master Ball successfully enters the Bag for $100,000.
+- Battle Edition is authoritative when installed, importing its persisted
+  leagueWins count. Standalone Items tracks verified Champion victory plus
+  a new native Hall of Fame record only when Battle is absent. Purchases,
+  Battle credits, and standalone credits persist per campaign in mod save.
+  Do not infer legacy unrecorded wins by counting Hall of Fame history.
+  Past wins already recorded by Battle are recognized on upgrade.
+- Coin Case in physical Bag slot 1, 2 or 3 grants 10x virtual Game Corner
+  rewards when COIN CASE PAYOUT is ON. Native 9,999 cap, stakes and outcome
+  logic unchanged. Reward animation credits in groups, preserving its
+  ordinary duration; outside the three slots rewards remain native.
+- Existing 10x trainer monetary payout, reusable items, fishing passives,
+  Hiker gift, shop overrides and other prices unchanged.
+- Compatible with Exploration R38 and Battle Alpha 4; no need to reinstall
+  these modules. Native Gen1recomp Android validation remains pending.
+- Old item README caveats and R38 notes mentioning missing Rocket refer
+  to previous revisions and are superseded by this Fix 4.
+
+On-device checklist: visit Silph Co. 1F after a recorded League victory;
+verify NPC collides and does not obstruct travel, confirm purchase and
+credits, full Bag/low money/cancel, another League win, save/reload,
+and Game Corner reward with Coin Case in and outside first three slots.

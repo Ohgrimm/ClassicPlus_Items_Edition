@@ -1,24 +1,15 @@
 # Roadmap — Items Edition
 
-Status: preliminary, pending validation. These are planning items, not implemented features or promised releases.
+## Current public preview: Alpha 2 Fix 4
+Stocks, reusable items, passive item effects, Rocket purchase credits and 10×
+virtual Coin Case rewards are implemented in the current runtime. See the
+[README](README.md), [CHANGELOG](CHANGELOG.md) and test reports.
 
-## Phase 0 — Foundation
+## Next work (not included)
+- Validate market overrides, Hiker/Rocket collision, purchase and save lifecycle,
+  Key Item rules, Coin Case and passive effects on real Android Red/Blue/Yellow.
+- Fine-tune prices and percentages from gameplay reports and confirm the
+  provisional item balance. Manual DV selection for Bottle Cap remains pending.
+- Keep compatibility with Exploration, Battle and the modular Complete Edition.
 
-- [x] Create public GitHub repository.
-- [x] Establish initial documentation.
-- [ ] Confirm scope and release criteria.
-- [ ] Establish development and regression-testing workflow.
-
-## Phase 1+ — Proposed work
-
-- [ ] Inventory and item behavior — define item effects, limits and compatibility.
-- [ ] Shops and economy — define pricing, distribution and progression.
-- [ ] Convenience features — evaluate consumables, reusable items and usability.
-- [ ] Compatibility and regression tests — validate integration with other editions.
-
-## Release criteria
-
-- [ ] Review and test the proposed changes.
-- [ ] Document compatibility and known limitations.
-- [ ] Record verified changes in the changelog.
-- [ ] Obtain approval before declaring a stable release.
+Prior planning is preserved in [historical roadmap](docs/HISTORICAL_ROADMAP.md).

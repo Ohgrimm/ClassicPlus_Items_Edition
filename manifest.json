@@ -1,0 +1,13 @@
+{
+  "id": "classic_plus_items_edition",
+  "name": "Classic Plus - Items Edition (Alpha 2 Fix 4)",
+  "version": "0.2.0-alpha.2-fix.4",
+  "api": 3,
+  "entry": "main.lua",
+  "games": [
+    "red",
+    "blue",
+    "yellow"
+  ],
+  "priority": 25
+}
