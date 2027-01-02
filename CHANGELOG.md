@@ -1,3 +1,8 @@
+# Fix 8 Preview 1 — experimental
+
+- Contextual Bag and passives (Items), DexNav PT-BR, field item/menu shortcuts, map controls, two-way MOVESET/MOVE7, new-game avatar selection and configurable NG+ (Exploration). Complete integrates both; Battle stays at Fix 7 Preview 1.
+- See FIX8_EN.md / FIX8_PT-BR.md. Android validation pending.
+
 # Hotfix 5 — 0.2.0-alpha.7-fix.5 (experimental)
 
 - Correções de interface, atalhos, Bag e novos passivos configuráveis nas edições correspondentes.

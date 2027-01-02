@@ -1,1 +1,1 @@
-75464bfa1f4574c3a04ffb2ad958c4cf44253cf3c98ff9c65b97511b832a39b7  ClassicPlus_Items_Edition_v0.2.0-alpha.7-fix.5.zip
+38266006914f2d1d433ad17a4382460f2e51b38a14f2248af60b0e6038d0639a  ClassicPlus_Items_Edition_v0.2.0-alpha.7-fix.8-preview.1.zip

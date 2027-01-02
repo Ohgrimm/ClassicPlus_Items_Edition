@@ -246,7 +246,9 @@ local function bagRows(game)
 end
 local function bagSlots(game)
  local positions,active={},{}
- for _,row in ipairs(bagRows(game)) do
+ local rows=bagRows(game);local bridge=game and game.cpEditionBridgeV1 and game.cpEditionBridgeV1.items
+ if bridge and bridge.bagProfiles then rows=bridge.bagProfiles.rowsFor(game,rows,true) end
+ for _,row in ipairs(rows) do
   local p=row.pocket;positions[p]=(positions[p] or 0)+1
   if positions[p]<=BAG_SLOTS then active[#active+1]=row.id end
  end
@@ -384,6 +386,214 @@ local function normalizedPockets(raw)
  for _,p in ipairs(POCKETS) do if not seen[p] then out[#out+1]=p end end
  return out
 end
+-- Contextual virtual bag views. Never edit native inventory, order or stacks.
+local function cpBagProfiles(mod,legacyGet,legacySet)
+ local contexts={"overworld","cave","water","forest","dungeon","trainer","wild"}
+ local ctxNames={"OVERWORLD","CAVE","WATER","FOREST","DUNGEON","TRAINER BATTLE","WILD BATTLE"}
+ local criteria={{"MANUAL","manual"},{"BATTLE","battle"},{"CAPTURE","capture"},{"EXPLORATION","exploration"},{"PRICE","price"},{"EFFICIENCY","efficiency"},{"MOST USED","frequency"},{"ALPHABETICAL","name"},{"QUANTITY","quantity"}}
+ local toggles={{"OFF",false},{"ON",true}}
+ local C={};local game,save,mem,battle,ending
+ local edit,pocket,criterion,direction,protect="overworld","misc","manual","desc",true
+ local function clone(t)
+  if type(t)~="table" then return t end
+  local out={};for k,v in pairs(t) do out[k]=clone(v) end;return out
+ end
+ local function validCtx(x) for _,v in ipairs(contexts) do if x==v then return true end end end
+ local function attach(g)
+  if game~=g or save~=g.save then
+   game,save=g,g.save;mem=nil;battle=nil;ending=nil
+   edit,pocket,criterion,direction,protect="overworld","misc","manual","desc",true
+  end
+ end
+ local function loadState()
+  if not mem then
+   local ok,v=pcall(function()return mod.save:get("cpBagProfilesV1",{})end)
+   mem=ok and type(v)=="table" and clone(v) or {}
+   if type(mem.profiles)~="table" then mem.profiles={} end
+   if type(mem.used)~="table" then mem.used={} end
+  end
+  return mem
+ end
+ local function persist()
+  if mod.save and mod.save.set then pcall(function()mod.save:set("cpBagProfilesV1",clone(loadState()))end) end
+ end
+ local function rawProfile(ctx)
+  local s=loadState();local p=s.profiles[ctx]
+  if type(p)~="table" then p={};s.profiles[ctx]=p end
+  p.pockets=normalizedPockets(p.pockets or legacyGet())
+  if type(p.sort)~="table" then p.sort={} end
+  return p
+ end
+ local function effective(ctx)
+  local p=rawProfile(ctx)
+  return ctx~="overworld" and p.inherit~=false and rawProfile("overworld") or p
+ end
+ local function editable(ctx)
+  local p=rawProfile(ctx)
+  if ctx~="overworld" and p.inherit~=false then p=clone(rawProfile("overworld"));p.inherit=false;loadState().profiles[ctx]=p end
+  return p
+ end
+ local function field(g)
+  local ow=g and g.overworld;local map=ow and ow.map
+  if ow and ow.player and ow.player.surfing then return "water" end
+  local id=tostring(map and map.id or ""):upper();local def=map and map.def or {}
+  local tiles=tostring(def.tileset or ""):upper()
+  if tiles=="FOREST" or id:find("FOREST",1,true) then return "forest" end
+  if caveMap(id,def) then return "cave" end
+  if def.isDungeon==true or dungeonMap(id,def) then return "dungeon" end
+  return "overworld"
+ end
+ function C.context(g)
+  attach(g)
+  if battle and not battle.demo and not battle.safari and (battle.kind=="trainer" or battle.kind=="wild") then return battle.kind end
+  return field(g)
+ end
+ function C.battleStart(g,b) attach(g);battle=b;ending=nil end
+ function C.battleEnd(g,b) attach(g);if battle==b then ending=true end end
+ function C.tick(g)
+  attach(g);if ending then battle,ending=nil,nil end
+ end
+ function C.reset() mem=nil;game=nil;save=nil;battle=nil;ending=nil end
+ local function token(row) return row.id.."#"..tostring(row.slot) end
+ local function score(g,r,k)
+  local id=r.id;local def=g.data.items[id] or {};local price=tonumber(def.price or PRICES[id])
+  if k=="name" then return tostring(def.name or id):upper()
+  elseif k=="price" then return price
+  elseif k=="quantity" then return tonumber(r.count) or 0
+  elseif k=="frequency" then return tonumber(loadState().used[id]) or 0
+  elseif k=="efficiency" then
+   if not price or price<=0 then return nil end
+   local effect=HEAL[id] or REPEL_STEPS[id] or BALL_BOOST[id]
+   return effect and effect/price or nil
+  elseif k=="capture" then return BALL_BOOST[id] and 100+BALL_BOOST[id] or id=="POKE_DOLL" and 90 or STONES[id] and 50 or id=="RARE_CANDY" and 40 or 0
+  elseif k=="battle" then return MEDICINE[id] and (HEAL[id] and 100+HEAL[id]/100 or 90) or r.pocket=="machines" and 50 or id=="EXP_ALL" and 30 or 0
+  elseif k=="exploration" then return (id=="ITEMFINDER" or id=="BICYCLE" or id=="ESCAPE_ROPE") and 100 or ROD_BOOST[id] and 90+ROD_BOOST[id] or REPEL_STEPS[id] and 70+REPEL_STEPS[id]/100 or r.pocket=="keys" and 30 or 0 end
+  return 0
+ end
+ local function ordered(g,p,rows)
+  local out={}
+  for _,pk in ipairs(p.pockets) do
+   local group,lookup={},{}
+   for _,r in ipairs(rows) do if r.pocket==pk then group[#group+1]=r;lookup[token(r)]=r end end
+   local config=type(p.sort[pk])=="table" and p.sort[pk] or {}
+   local mode=config.criterion or "manual"
+   local front=mode=="manual" and config.order or config.pins
+   local seen={}
+   for _,id in ipairs(type(front)=="table" and front or {}) do if lookup[id] and not seen[id] then out[#out+1]=lookup[id];seen[id]=true end end
+   local rest={};for _,r in ipairs(group) do if not seen[token(r)] then rest[#rest+1]=r end end
+   if mode~="manual" then table.sort(rest,function(a,b)
+    local x,y=score(g,a,mode),score(g,b,mode)
+    if x==nil and y~=nil then return false elseif y==nil and x~=nil then return true end
+    if x~=y then if config.direction=="asc" then return x<y else return x>y end end
+    return a.index<b.index
+   end) end
+   for _,r in ipairs(rest) do out[#out+1]=r end
+  end
+  return out
+ end
+ function C.enabled(g) attach(g);return loadState().auto==true end
+ function C.rowsFor(g,raw,passive)
+  if not C.enabled(g) then return raw end
+  local p=effective(C.context(g))
+  if passive and (not loadState().passives or p.passives==false) then return raw end
+  return ordered(g,p,raw)
+ end
+ function C.getOrder(g) if not g or not C.enabled(g) then return legacyGet() end;return clone(effective(C.context(g)).pockets) end
+ function C.setOrder(g,v)
+  if not g or not C.enabled(g) then return legacySet(v) end
+  editable(C.context(g)).pockets=normalizedPockets(v);persist()
+ end
+ local function group(g,p,pk)
+  local a={};for _,r in ipairs(ordered(g,p,bagRows(g))) do if r.pocket==pk then a[#a+1]=r end end;return a
+ end
+ local function manual(p,pk,rows)
+  local ids={};for _,r in ipairs(rows) do ids[#ids+1]=token(r) end
+  p.sort[pk]={criterion="manual",order=ids}
+ end
+ function C.swap(g,pk,a,b)
+  if not C.enabled(g) then return nil end
+  local p=editable(C.context(g));local rows=group(g,p,pk);local x,y
+  for i,r in ipairs(rows) do if r.index==a then x=i elseif r.index==b then y=i end end
+  if not x or not y then return false end
+  rows[x],rows[y]=rows[y],rows[x];manual(p,pk,rows);persist();return true
+ end
+ function C.used(g,id)
+  attach(g);local s=loadState();s.used[id]=math.min(1000000,(tonumber(s.used[id]) or 0)+1);persist()
+ end
+ local function pChoices(all)
+  local a={};if all then a[1]={"ALL POCKETS","all"} end
+  for _,p in ipairs(POCKETS) do a[#a+1]={pocketTitle(game,p),p} end;return a
+ end
+ function C.rows()
+  local r={};local function add(k,l,c,h)r[#r+1]={key=k,label=l,choices=c,help=h}end
+  local cs={};for i,c in ipairs(contexts) do cs[i]={ctxNames[i],c}end
+  add("auto","CONTEXT PROFILES",toggles,"Enable virtual per-context Bag order. Native inventory remains unchanged.")
+  add("passives","CONTEXTUAL PASSIVES",toggles,"Use the first six slots of each active profile instead of native order.")
+  add("current","ACTIVE CONTEXT",nil)
+  add("edit","EDIT PROFILE",cs)
+  if edit~="overworld" then add("inherit","INHERIT OVERWORLD",toggles)end
+  add("profile_passives","PROFILE PASSIVES",toggles)
+  for i=1,5 do add("pocket_"..i,"POCKET "..i,pChoices(false)) end
+  add("sort_pocket","SORT POCKET",pChoices(true))
+  add("criterion","SORT BY",criteria)
+  add("direction","SORT DIRECTION",{{"ASCENDING","asc"},{"DESCENDING","desc"}})
+  add("protect","PROTECT FIRST 6",toggles)
+  r[#r+1]={key="apply_sort",label="APPLY SORT",action=true}
+  if pocket~="all" and game and game.save then
+   local a=group(game,effective(edit),pocket);local opts={}
+   for _,row in ipairs(a) do opts[#opts+1]={(game.data.items[row.id] or {}).name or row.id,token(row)} end
+   for i=1,math.min(BAG_SLOTS,#a) do add("slot_"..i,"PASSIVE SLOT "..i,opts,"Move this item to the selected profile slot; other items stay in the Bag.")end
+  end
+  return r
+ end
+ function C.get(k)
+  local s=loadState();local p=effective(edit)
+  if k=="auto" then return s.auto==true elseif k=="passives" then return s.passives==true
+  elseif k=="current" then return game and C.context(game):upper() or "OVERWORLD"
+  elseif k=="edit" then return edit elseif k=="inherit" then return rawProfile(edit).inherit~=false
+  elseif k=="profile_passives" then return p.passives~=false
+  elseif k=="sort_pocket" then return pocket elseif k=="criterion" then return criterion elseif k=="direction" then return direction elseif k=="protect" then return protect
+  elseif k:match("^pocket_%d$") then return p.pockets[tonumber(k:sub(-1))]
+  elseif k:match("^slot_%d$") and game then local row=group(game,p,pocket)[tonumber(k:sub(-1))];return row and token(row) end
+  return ""
+ end
+ function C.set(k,v)
+  local s=loadState()
+  if k=="auto" then s.auto=v==true
+  elseif k=="passives" then s.passives=v==true
+  elseif k=="edit" and validCtx(v) then edit=v;return
+  elseif k=="inherit" and edit~="overworld" then if v==false then editable(edit) else rawProfile(edit).inherit=true end
+  elseif k=="profile_passives" then editable(edit).passives=v==true
+  elseif k=="sort_pocket" then pocket=v;return
+  elseif k=="criterion" then criterion=v;direction=v=="name" and "asc" or "desc";return
+  elseif k=="direction" then direction=v;return
+  elseif k=="protect" then protect=v;return
+  elseif k:match("^pocket_%d$") then
+   local p=editable(edit);local i=tonumber(k:sub(-1))
+   for j,pk in ipairs(p.pockets) do if pk==v then p.pockets[i],p.pockets[j]=p.pockets[j],p.pockets[i];break end end
+  elseif k:match("^slot_%d$") and game and pocket~="all" then
+   local p=editable(edit);local a=group(game,p,pocket);local i=tonumber(k:sub(-1))
+   for j,row in ipairs(a) do if token(row)==v and a[i] then a[i],a[j]=a[j],a[i];manual(p,pocket,a);break end end
+  else return end
+  persist()
+ end
+ function C.apply()
+  if not game or not game.save then return end
+  local p=editable(edit)
+  for _,pk in ipairs(POCKETS) do if pocket=="all" or pocket==pk then
+   local a=group(game,p,pk)
+   if criterion=="manual" then manual(p,pk,a)
+   else
+    local pins={};if protect then for i=1,math.min(BAG_SLOTS,#a) do pins[i]=token(a[i]) end end
+    p.sort[pk]={criterion=criterion,direction=direction,pins=pins}
+   end
+  end end
+  persist()
+ end
+ C.attach=attach
+ return C
+end
+
 local function swapPhysical(game,Bag,first,second)
  local s=game.save
  if type(Bag.swap)~="function" or not s or not first or not second or first==second then return false end
@@ -419,7 +629,8 @@ local function attachPocketMenu(game,list,opts,enabled)
   local tab=opts and opts.passives and 6 or opts and opts.battle and tabFor("balls") or tabFor(last[game.save] or "misc")
   local nativeChoose,baseUpdate,baseDraw=list.onChoose,list.update,list.draw
   local cancel=list.items[#list.items]
-  local displayed,anchor
+  local displayed,anchor;local headerFocus=false
+  local profiles=bridge.bagProfiles
   local function remember()
    if tab==6 or opts and opts.battle then return end
    local row=list.items and list.items[list.index]
@@ -428,7 +639,7 @@ local function attachPocketMenu(game,list,opts,enabled)
    positions[game.save][tabs[tab]]=p;anchor=p
   end
   local function refresh(reset)
-   local rows=bagRows(game);local all={};local counts=pocketCounts(game)
+   local rows=bagRows(game);if profiles then rows=profiles.rowsFor(game,rows,false) end;local all={};local counts=pocketCounts(game)
    local p=tabs[tab];local active=bagSlots(game);local activeSet={};for _,id in ipairs(active) do activeSet[id]=true end
    local bestBall,bestRod=strongest(game,BALL_BOOST),strongest(game,ROD_BOOST)
    local used={}
@@ -484,7 +695,8 @@ local function attachPocketMenu(game,list,opts,enabled)
    local from=l.items[l.swapIndex]
    if l.swapIndex==l.index then l.swapIndex=nil;return end
    if from and from.cpPhysical and item.cpPhysical then
-    local changed=swapPhysical(game,Bag,from.cpPhysical,item.cpPhysical)
+    local changed=profiles and profiles.swap(game,tabs[tab],from.cpPhysical,item.cpPhysical)
+    if changed==nil then changed=swapPhysical(game,Bag,from.cpPhysical,item.cpPhysical) end
     l.swapIndex=nil;anchor=nil;refresh(false)
     if changed then
      local Sound=safeRequire("src.core.Sound");if Sound and Sound.play then pcall(Sound.play,game.data,"Swap") end
@@ -502,11 +714,14 @@ local function attachPocketMenu(game,list,opts,enabled)
   list.update=function(self,dt)
    ensure()
    local input=game.input
+   if tab~=6 and not self.swapIndex and self.index==1 and input:wasPressed("up") then headerFocus=true;return end
+   if headerFocus and (input:wasPressed("down") or input:wasPressed("b")) then headerFocus=false;return end
+   if headerFocus and (input:wasPressed("a") or input:wasPressed("select")) and not (input:wasPressed("left") or input:wasPressed("right")) then return end
    if input:wasPressed("start") or input:wasPressed("y") then return info(self.items[self.index]) end
    local delta=input:wasPressed("left") and -1 or input:wasPressed("right") and 1 or 0
    if delta~=0 then
     if tab==6 then return end
-    local reorder=not (opts and opts.battle) and (input:wasPressed("select") or (type(input.isDown)=="function" and input:isDown("select")))
+    local reorder=headerFocus and not (opts and opts.battle) and (input:wasPressed("select") or (type(input.isDown)=="function" and input:isDown("select")))
     if reorder then
      remember()
      local other=tab+delta
@@ -532,13 +747,18 @@ local function attachPocketMenu(game,list,opts,enabled)
   end
   list.draw=function(self,...)
    ensure()
+   local oldBlank=self.cursorBlank
+   if headerFocus then self.cursorBlank=1 end
    baseDraw(self,...)
+   self.cursorBlank=oldBlank
    local Font=safeRequire("src.render.Font")
    if Font and Font.draw and love and love.graphics and game.stack:top()==self then
     local graphics=love.graphics
     graphics.push("all")
     graphics.setColor(0,0,0,1)
-    Font.draw(tab==6 and "PASSIVES" or "< "..pocketTitle(game,tabs[tab]).." >",40,24)
+    if headerFocus and tab~=6 then Font.draw(">",40,24) end
+    Font.draw(tab==6 and pocketTitle(game,"passives") or (string.format("%02d",tab).." "..pocketTitle(game,tabs[tab])),48,24)
+    if graphics.line then graphics.line(40,31,151,31) end
     graphics.pop()
    end
   end
@@ -1420,7 +1640,7 @@ return function(mod)
   chansey_healer="on",escape_prevention="off",running_mode="hold",
   running_speed="1.5",bike_speed="1.5",surf_speed="1",
   exp_share_boost="off",dark_caves="on"
- },{dexnavItemsSettingsV1=true,cpPocketOrderV1=true})
+ },{dexnavItemsSettingsV1=true,cpPocketOrderV1=true,cpBagProfilesV1=true})
  if profileName=="original" then return end
  cpViola=profileName=="viola"
  if cpViola then
@@ -1593,7 +1813,8 @@ return function(mod)
   local order=normalizedPockets(v);pocketFallback=order
   if mod.save and mod.save.set then pcall(function()mod.save:set("cpPocketOrderV1",order)end) end
  end
- local bridge={profile=profileName,getPocketOrder=getPocketOrder,setPocketOrder=setPocketOrder,rows=function() return menuRows end,get=option,set=setOption,pockets=true,activeSlots=bagSlots,pocketOf=pocketOf,pocketCounts=pocketCounts,
+ local profiles=cpBagProfiles(mod,getPocketOrder,setPocketOrder)
+ local bridge={profile=profileName,bagProfiles=profiles,getPocketOrder=function()return profiles.getOrder(game)end,setPocketOrder=function(v)return profiles.setOrder(game,v)end,rows=function() return menuRows end,get=option,set=setOption,pockets=true,activeSlots=bagSlots,pocketOf=pocketOf,pocketCounts=pocketCounts,
   bagWeights=function(g,native) return weights(g,native,false,enabled("bag_encounters"),enabled("party_repel"),enabled("party_rare")) end,
   supportLabel=function(g,index)
    local d,_,active=supportAt(g,index)
@@ -1819,7 +2040,7 @@ return function(mod)
  -- Set it on the live, merged dataset without changing TM machine identity.
  local function init(g)
   if not g or not g.data or not g.data.items then return end
-  game=g
+  game=g;profiles.attach(g)
   g.cpEditionBridgeV1=g.cpEditionBridgeV1 or {};g.cpEditionBridgeV1.items=bridge
   g.data.constants=g.data.constants or {};g.data.constants.bagSize=100
   rewardsOn=enabled("custom_rewards")
@@ -2078,12 +2299,14 @@ return function(mod)
  event("battle.ended",function(ev)
   Rocket.champion(ev)
   local b=ev and ev.battle;local g=b and (b.game or game)
+  if b and g then profiles.battleEnd(g,b) end
   if b and g and g.save then treasure(g,b,ev) end
   if not enabled("chansey_healer") or not b or not g or not g.save or b.demo or b.kind~="trainer" or b.safari
      or partyHealUsed[b] or ev.result~="win" then return end
   if support(g,"chansey_healer") then partyHealUsed[b]=true;healParty(g) end
  end)
  event("game.ready",function(ev) if ev and ev.game then init(ev.game) end end)
+ event("save.loaded",profiles.reset);event("save.created",profiles.reset)
  -- Coin Case: only virtual Game Corner rewards, not coin purchases,
  -- trades, scripted gifts or ordinary world coin pickups. The native
  -- result resolves first; retain its symbol, flash and chance logic.
@@ -2151,10 +2374,13 @@ return function(mod)
    local ow=g.overworld;local map=ow and ow.map
    if map and fieldEscapeMap(g,map,"DIG") and ow.beginTeleportOut and list and list.close then
     list:close();if list.closeStartMenu then list.closeStartMenu() end
-    ow:beginTeleportOut();return
+    ow:beginTeleportOut();profiles.used(g,id);return
    end
   end
-  return next(g,battle,id,target,list,...)
+  local before=count(g.save,id);local oldSave=g.save
+  local result=table.pack(next(g,battle,id,target,list,...))
+  if g.save==oldSave and count(g.save,id)<before then profiles.used(g,id) end
+  return table.unpack(result,1,result.n)
  end)
  -- Both Dig and Rope can leave any supported interior. Teleport
  -- retains the earlier additional dungeon-only policy and vanilla outdoors.
@@ -2220,7 +2446,7 @@ return function(mod)
   local b=game.stack and game.stack:top()
   if not (b and b.enemy and b.kind) then b=ev and ev.battle end
   if not b or seenBattles[b] then return end
-  seenBattles[b]=true
+  seenBattles[b]=true;profiles.battleStart(game,b)
   if (b.kind=="wild" or b.kind=="trainer") and not b.demo then
    local function protect(method)
     local original=b[method]
@@ -2487,7 +2713,7 @@ return function(mod)
   return next(ow,target)
  end)
  wrap("input.step",function(next,g,dt)
-  init(g)
+  init(g);profiles.tick(g)
   Rocket.refresh(g)
   local top=g and g.stack and g.stack.top and g.stack:top()
   if top then attachVisibleBag(g,top,enabled,false) end

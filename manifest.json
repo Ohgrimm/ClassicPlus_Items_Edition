@@ -1,7 +1,7 @@
 {
   "id": "classic_plus_items_edition",
-  "name": "Classic Plus - Items Edition (Fix 5)",
-  "version": "0.2.0-alpha.7-fix.5",
+  "name": "Classic Plus - Items Edition (Fix 8 Preview 1)",
+  "version": "0.2.0-alpha.7-fix.8-preview.1",
   "api": 3,
   "entry": "main.lua",
   "games": [
