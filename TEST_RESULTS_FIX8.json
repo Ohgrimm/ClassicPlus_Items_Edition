@@ -1,0 +1,22 @@
+{
+  "status": "experimental preview; Android pending",
+  "new_checks": 120,
+  "rerun_fix7_checks": 112,
+  "total_synthetic_assertions": 232,
+  "new_suites": {
+    "contextual_bag": 31,
+    "new_game_avatar": 14,
+    "configurable_ngplus": 34,
+    "field_shortcuts": 27,
+    "map_zoom_style": 9,
+    "moveset": 5
+  },
+  "rerun_suites": {
+    "fix7_controllers": 81,
+    "dexnav_menu": 18,
+    "battle_entrypoint": 13
+  },
+  "historical_fix6": "35 suites recorded previously, not rerun",
+  "known_baseline_fixture_failure": "historical Battle fixture failure on Fix 6 and Fix 7 not included",
+  "android_tested": false
+}

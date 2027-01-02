@@ -1,0 +1,14 @@
+# Fix 8 Preview 1 — experimental
+
+Back up your native save externally. Intended host Gen1Recomp v0.4.17/API 3, Red/Blue/Yellow. Android and real rendering untested. Do not install Complete alongside standalone editions.
+
+## Items
+DexNav > Mod Settings > Items Edition > Bag Organization. Opt-in virtual profiles for overworld, cave, Surf/water, forest, dungeon, trainer/wild battles. Set pocket order, sorting, direction and individual first-six slots, or inherit Overworld. Native inventory/stack quantities unchanged. UP from first item selects numbered pocket header; SELECT+LEFT/RIGHT reorders; DOWN returns. SELECT twice swaps items manually. Sort by battle, capture, exploration, price, efficiency, most used, alphabet, quantity or manual; ascending/descending. First-six protection initially on; contextual passives initially off and configurable per profile. Frequency counts observed consumption and confirmed Escape Rope usage; efficiency is a limited effect/price heuristic.
+## Exploration
+New settings default to PT-BR; English remains selectable without advanced unlock. CP menu labels localized and legend columns aligned; original game text, species/move names and some dynamic/legacy details are not a full ROM translation. MOVESET/MOVE7 switch both ways using LEFT/RIGHT. L2 zooms out, R2 zooms in (field map tile span 8–48, switches to manual). SELECT+L Classic, SELECT+R Dragon. Existing trigger registrations take priority; real controller behavior untested.
+Field Shortcuts > Registered Shortcuts offers items plus DexNav, Pokédex, Map, Party, Bag, PC and available HM menu. Native acquisition, action and Safari checks retained; battle shortcuts remain item-only. Legacy single-SELECT Bicycle removed; register Bicycle normally.
+New Game offers boy/girl selection before native intro/naming; male suggestions Red, Ohgrimm, Ash; female Green, Viola, Luna. Custom names remain. Original CP walk/bike/surf art retained; native intro portrait unchanged.
+## NG+
+After League or advanced developer access (UP UP DOWN DOWN SELECT), choose money/coins off/keep/max, party, PC Pokémon, Bag, key items, PC items, badges, Pokédex, trainer ID, settings and profile. Explicit new avatar selection takes precedence. Story flags, rival/story state and Nuzlocke records reset. Back up, prepare, return to title without closing app and choose native New Game of same version. After the starter/lab sequence, deferred imports arrive; Bag overflow goes to PC. Full roster requires one free slot. No cross-game import, arbitrary stat/level editor, or Pokémon gender; Gen I has no native gender field.
+## Validation
+120 new synthetic assertions and 112 re-run Fix 7 checks (232 total), Lua syntax verified. Android pending. Historic Fix 6 suites not rerun and known baseline Battle failure not counted. Battle remains Fix 7 Preview 1.

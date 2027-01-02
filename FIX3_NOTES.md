@@ -1,0 +1,10 @@
+# Classic Plus experimental Beta 15-fix.3
+- Based on fix.2; no asset or ROM included. 220 decisions reviewed; 142 changed vs. previous questionnaire, plus starting PC Potion x10.
+- Live reward mapping by expected original item, point type, installed map and exact cardinality. Native ids and collection flags preserved. Changed positions must exist in loaded dataset; absent/ambiguous points skipped and recorded in the Items rewardAudit bridge. Identical old pickups use native object order. Unused Map 6F is not enabled. Safari gate applies only if existing. No retroactive rewards. Game Corner 10000 total split across unblocked native coin points; cap unchanged, spend coins to collect the remainder.
+- NPC rewards: Oak x10 Balls, Route 1 x5 Bottle Caps, Route 24 x5 Nuggets (existing recruiter and event), Silph president x6 Master Balls. New game PC x10 Potion. No forced relocation of the bridge recruiter in this fix. Native story flags retained.
+- Unique Keys/TM/HM across Bag/PC; legitimate withdrawals/deposits still allowed; legacy duplicates reconciled through native removal methods. Fossils and consumable rewards excluded from global uniqueness.
+- Default-on independent switches for rewards, hidden coins, prices, market stock (restart), Chansey Slot 6, and area banner in Complete. Other structural toggles are future work; existing item definitions intentionally remain for save compatibility.
+- Bag pockets attach to actual screen; first 6 slots in each pocket, SELECT swap; START ITEM SELECT opens passives in Complete or Items; native shortcuts supported. DexNav Bag guide and contextual menu help; individual native game menus not rewritten.
+- Conscious Chansey in slot 6 after a trainer victory: party HP/status/PP restored via native heal; no demo/Link/Safari. No new other species effects.
+- Area name banner in Complete and independent toggle. Preserve fix.2 Battle source, unchanged.
+- Synthetic tests only; Android and all installed map layouts require validation. Back up save. Install Complete OR individual modules, never both. Do not publish as stable.

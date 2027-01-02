@@ -1,16 +1,50 @@
-# Changelog — Items Edition
+# Fix 9 — main publication
 
-## Alpha 2 Fix 4 — 2026-12-31
+- See bilingual FIX9 notes and synthetic test report. Field controls and shared advanced menu integration. Android validation pending.
 
-Public distribution of the latest existing runtime; no gameplay change from the
-exact standalone version previously used in Complete Beta 1. Added bilingual
-documentation, installable ZIP, SHA-256, test results and personalized license.
+# Fix 8 Preview 1 — experimental
 
-- **Alpha 2 Fix 4:** Restore post-League Rocket merchant, persistent credit accounting and 10× virtual Game Corner reward; preserve seller stock limits and previous effects.
-- **Alpha 2 Fix 3:** Integrate virtual Game Corner Coin Case rewards (superseded by 10× in Fix 4).
-- **Alpha 2 Fix 2:** Hiker collision fix; retain unique reusable Escape Rope gift.
-- **Alpha 2 Fix 1:** Restore full mart overrides, deduplication and max 10 products.
-- **Alpha 2:** DexNav options, shared encounter calculations and retained item balance.
-- **Alpha 1:** Item price/heal tuning, reusable items, shop redesign and passive item systems.
+- Contextual Bag and passives (Items), DexNav PT-BR, field item/menu shortcuts, map controls, two-way MOVESET/MOVE7, new-game avatar selection and configurable NG+ (Exploration). Complete integrates both; Battle stays at Fix 7 Preview 1.
+- See FIX8_EN.md / FIX8_PT-BR.md. Android validation pending.
 
-Android validation remains pending. Historical GitHub changelog: [archive](docs/HISTORICAL_CHANGELOG.md).
+# Hotfix 5 — 0.2.0-alpha.7-fix.5 (experimental)
+
+- Correções de interface, atalhos, Bag e novos passivos configuráveis nas edições correspondentes.
+- UI, contextual shortcuts, inventory fixes and configurable party support in the corresponding modules.
+- [PT-BR](HOTFIX5_PT-BR.md) / [EN](HOTFIX5_EN.md)
+- 35/35 synthetic suites passed; Android pending.
+
+# Items 0.2.0-alpha.7 — experimental
+
+Corresponds to Complete Beta 15. Carries Beta 14; optional existing LUCKY_EGG in first 6 slots grants x1.5 XP, never double-stacks with EXP.ALL Lucky Boost. No new Lucky Egg item ID (absent in native Gen 1); existing EXP.ALL x1.5 default retained. All earlier CP features carried forward.
+
+Standalone only. Do not install alongside Complete. Back up saves. Android pending.
+
+# Changelog — Items
+
+## 0.2.0-alpha.4 (experimental)
+
+- Escape Rope e Dig compartilham uma regra ampliada para dungeons e interiores: Rocket Hideout, Silph Co., Pokémon Mansion, Pokémon Tower, Seafoam Islands, Power Plant, Victory Road, Diglett’s Cave, Mt. Moon, Rock Tunnel, Cerulean Cave, Viridian Forest, S.S. Anne, além de prédios de cidades (inclusive Saffron). Todos os pisos/subsolos dos grupos suportados. Retorno nativo ao último Centro Pokémon, sem consumir a corda; Dig ainda exige o golpe aprendido. Outdoor comum, Safari e salas da Liga não recebem novas permissões; Teleport mantém a política anterior (dungeons e outdoor nativo).
+- Dark Caves (padrão ligado): identifica as famílias de cavernas e tilesets cavern/cave e variantes de montanha interiores, incluindo mapas adicionais por identificador. Flash ilumina conforme as regras nativas, inclusive entre andares; fora de uma caverna escura, a iluminação volta a ser normal. Valida a aplicação imediata ao carregar um save dentro de uma caverna recém-incluída.
+- Running Shoes já não tinha restrição de mapa; validado explicitamente em casas, Centros Pokémon, prédios, cavernas e rotas, conservando 1x/1,5x/2x e preservando movimentos forçados e transporte.
+
+Os testes usam fixtures sintéticas da API; ainda falta validar a renderização e as saídas em jogo no Android. Não foi adicionada lógica para desviar de sessões especiais ou cutscenes, nem para alterar permissões da Liga/Safari.
+
+## 0.2.0-alpha.3
+
+- Bag passives (physical slots 1–6): Poké Balls boost the effective species catch-rate factor: 10/20/30/40/50% (Poké/Great/Ultra/Safari/Master), strongest only, not per unit or stack; combines with Poké Doll and caps catch rate at 255. It is not an additive final capture-probability bonus.
+- Fishing Rods: strongest carried passive rescues 33/66/100% of otherwise failed bites in nonempty native fishing pools. Other encounter filters still apply; Old Rod's normal guaranteed bite is preserved.
+- Nugget doubles trainer money and slot-machine coin payouts per physical stack in the first six, multiplying with Coin Case; native wallet and coin caps remain. No bonus on sales, refunds, existing balances or arbitrary script bonuses.
+- Poké Flute no longer attracts owned Pokémon; it wakes the player's active sleeping Pokémon before its action/recharge check, without waking the opponent. Manual native Flute use remains unchanged.
+- Poké Doll becomes a one-time mother gift after Dex and Town Map, key item, reusable on native wild escape, not sold or tossed. Old-save quantities are not destroyed; the new gift only supplies one.
+- Running Shoes walking, Bicycle and Surf have independent 1x, 1.5x, 2x speed settings (1.5x default), rounded to native movement frames; ledges, slopes and scripted movement retain native timing.
+- Native dark-map list extended to cavern/mountain-interior maps. Dark caves setting requires restart. Escape Rope/Dig/Teleport can use the native last-heal-point return in the named dungeon families (MT Moon, Rock Tunnel, Seafoam, Victory Road, Cerulean and Diglett caves, forest, tower, hideout, Silph, Power Plant, mansion and ship). Native outdoor Teleport preserved; Safari Zone and story-only League rooms are not newly unlocked.
+- Rope Hiker prefers the tile one square north of the prior location, with walkable unoccupied fallback.
+
+
+## 0.2.0-alpha.2-fix.5
+- First six physical Bag slots are passive. Party affinity remains separate (three party leads).
+- Native EXP.ALL in slots 1–6 grants full unsplit base EXP to every non-fainted party member, with optional 1.5x Lucky Boost default ON. Native traded EXP bonus retained, Stat Exp is divided across eligible recipients. Outside slots 1–6, only participants receive normal EXP. Setting FULL SHARE OFF restores native EXP.ALL behavior; Lucky Boost OFF retains full share.
+- No second EXP item or external share mod required. Disable other EXP/capture EXP mods. Only awards actually produced by native battle flow are modified.
+
+Prior releases remain unchanged.
