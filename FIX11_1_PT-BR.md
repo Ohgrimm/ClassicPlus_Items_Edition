@@ -1,0 +1,5 @@
+# Classic Plus — Items | 0.2.0-alpha.7-fix.11.1
+
+Fix 11.1 corresponde ao módulo Items da Complete. Pokémon vivos nos slots 4–6 acumulam passivos elegíveis: Meowth/Persian no campo, Diglett/Dugtrio cavernas, Paras/Parasect florestas, Rattata/Raticate outras dungeons, Psyduck/Golduck pesca/Surf e Ditto encontros raros. Tesouro por slot +25/+10 pontos percentuais (Ohgrimm/Viola), máximo de um item comum; pesca +25/+15 pp, Surf +25/+15% (limite 2x); Ditto +100/+50% no peso dos mais raros. Passivos antigos preservados. Registro antecipado dos IDs e reserva inerte no Original protegem saves existentes.
+
+**Validação:** 1454 verificações sintéticas aprovadas; sintaxe Lua e integridade do ZIP conferidas. Falhas em fixtures históricos também ocorrem na versão anterior sem alterações: test_coin_case.lua: assertion 160; test_hiker_collision.lua: collision expected false got nil. Teste Android pendente. Use um backup que ainda tenha os itens personalizados; itens já apagados na validação do save não podem ser reconstruídos automaticamente. Instale Complete OU as edições individuais.

@@ -1,0 +1,1 @@
+Run texlua tests/fix11/test_support.lua main.lua and texlua tests/fix11/test_item_registry.lua main.lua items; test_rocket_merchant.lua also passed. Historical Coin Case/Hiker fixtures fail identically on Fix 9.

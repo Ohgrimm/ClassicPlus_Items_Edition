@@ -1,3 +1,22 @@
+-- Preserve CP item IDs before the game validates a loaded save. This is
+-- intentionally independent of gameplay modules and never creates quantities.
+local function cpReserveCustomItems(raw)
+ local c=raw and raw.content;local items=c and c.items;local effects=c and c.item_effects
+ if not (items and effects and type(items.get)=="function" and type(items.register)=="function" and type(effects.register)=="function") then return end
+ local missing={}
+ for _,r in ipairs({{"LINK_CORD","LINK CORD"},{"BOTTLE_CAP","BOTTLE CAP"},{"GOLD_BOTTLE_CAP","GOLD B.CAP"}}) do
+  if not items:get(r[1]) then missing[#missing+1]=r end
+ end
+ if #missing==0 then return end
+ local effect="CP_ORIGINAL_RESERVED"
+ if not (type(effects.get)=="function" and effects:get(effect)) then
+  effects:register(effect,{field=true,battle=false,needsTarget=false,use=function()return "failed",{"CP item: enable Items and select an active CP profile to use."}end})
+ end
+ for _,r in ipairs(missing) do
+  items:register(r[1],{id=r[1],name=r[2],price=0,effect=effect,needsTarget=false,tossable=false})
+ end
+end
+
 -- Profile switch is launcher/restart-only. Preference namespaces are separate;
 -- reward flags, native items, records, league counters and other progression are shared.
 local function cpProfileAttach(raw,edition,defaults,preferenceKeys)
@@ -43,14 +62,7 @@ local function cpProfileAttach(raw,edition,defaults,preferenceKeys)
   -- Original suppresses the module entirely. Keep custom IDs available as inert
   -- placeholders so a preexisting campaign can retain them.
   opts:define({})
-  if edition=="items" and raw.content and raw.content.items and raw.content.item_effects then
-   local registry=raw.content.items
-   local effect="CP_ORIGINAL_RESERVED"
-   raw.content.item_effects:register(effect,{field=true,battle=false,needsTarget=false,use=function()return "failed",{"CP item: switch profile to use."}end})
-   for _,r in ipairs({{"LINK_CORD","LINK CORD"},{"BOTTLE_CAP","BOTTLE CAP"},{"GOLD_BOTTLE_CAP","GOLD B.CAP"}}) do
-    if not registry:get(r[1]) then registry:register(r[1],{id=r[1],name=r[2],price=0,effect=effect,needsTarget=false,tossable=false}) end
-   end
-  end
+  if edition=="items" then cpReserveCustomItems(raw) end
   -- Explicit, irreversible conversion via launcher, only when requested.
   if edition=="items" then
    opts:define({{key="original_convert",label="CONVERT CP ITEMS (PERMANENT)",type="choice",default="off",choices={{"KEEP","off"},{"CONVERT","on"}}}})
@@ -296,12 +308,12 @@ end
 -- Recover a failed fishing roll only in a real pool; no invented species.
 -- The Old Rod already bites every time in the engine. Rescue rolls use
 -- the engine RNG without retrying downstream hooks or changing the pool.
-local support
+local support,supportCount
 local function rescueFishing(game,enc,pool,enabled,rng)
  if enc or type(pool)~="table" or #pool==0 then return enc end
  local bonus=enabled("rod_bite") and strongest(game,ROD_BOOST) or 0
- if enabled("party_aquatic") and support and support(game,"party_aquatic") then
-  local aquatic=cpViola and .15 or .25
+ if enabled("party_aquatic") and supportCount then
+  local aquatic=math.min(1,(cpViola and .15 or .25)*supportCount(game,"party_aquatic"))
   bonus=1-(1-bonus)*(1-aquatic)
  end
  if bonus<=0 then return nil end
@@ -948,9 +960,17 @@ local CP_SUPPORT={
  DROWZEE={kind="party_sleep",rank=1,label="WILD SLEEP"},
  HYPNO={kind="party_sleep",rank=2,label="WILD SLEEP"},
  CHANSEY={kind="chansey_healer",rank=1,label="TRAINER WIN HEAL"},
- MEOWTH={kind="party_treasure",rank=1,label="TREASURE HUNTER"},
- GOLDUCK={kind="party_aquatic",rank=1,label="AQUATIC EXPERT"},
- DITTO={kind="party_rare",rank=1,label="ADAPTABILITY"}
+ MEOWTH={kind="party_treasure",rank=1,label="OVERWORLD TREASURE",habitat="overworld",stackable=true},
+ PERSIAN={kind="party_treasure",rank=1,label="OVERWORLD TREASURE",habitat="overworld",stackable=true},
+ DIGLETT={kind="party_treasure",rank=1,label="CAVE TREASURE",habitat="cave",stackable=true},
+ DUGTRIO={kind="party_treasure",rank=1,label="CAVE TREASURE",habitat="cave",stackable=true},
+ PARAS={kind="party_treasure",rank=1,label="FOREST TREASURE",habitat="forest",stackable=true},
+ PARASECT={kind="party_treasure",rank=1,label="FOREST TREASURE",habitat="forest",stackable=true},
+ RATTATA={kind="party_treasure",rank=1,label="DUNGEON TREASURE",habitat="dungeon",stackable=true},
+ RATICATE={kind="party_treasure",rank=1,label="DUNGEON TREASURE",habitat="dungeon",stackable=true},
+ PSYDUCK={kind="party_aquatic",rank=1,label="AQUATIC EXPERT",stackable=true},
+ GOLDUCK={kind="party_aquatic",rank=1,label="AQUATIC EXPERT",stackable=true},
+ DITTO={kind="party_rare",rank=1,label="ADAPTABILITY",stackable=true}
 }
 local function supportAt(game,index)
  local party=game and game.save and game.save.party
@@ -966,6 +986,26 @@ support=function(game,kind)
  end
  return best,source
 end
+supportCount=function(game,kind,habitat)
+ local n=0;local mons={}
+ for i=4,6 do local d,mon,active=supportAt(game,i)
+  if active and d and d.kind==kind and d.stackable and (not d.habitat or d.habitat==habitat) then n=n+1;mons[n]=mon end
+ end
+ return n,mons
+end
+local function treasureHabitat(game)
+ local ow=game and game.overworld;local map=ow and ow.map
+ if not map or (game.save and game.save.safari) then return nil end
+ local id=tostring(map.id or ""):upper();local ts=tostring(map.def and map.def.tileset or ""):upper()
+ if id:find("SAFARI_ZONE",1,true) then return nil end
+ if ow.player and ow.player.surfing then return "aquatic" end
+ if ts=="FOREST" or id:find("FOREST",1,true) then return "forest" end
+ if ts=="CAVERN" or ts=="CAVE" or id:find("CAVE",1,true) or id:find("MT_MOON",1,true) or id:find("ROCK_TUNNEL",1,true) or id:find("SEAFOAM",1,true) or id:find("VICTORY_ROAD",1,true) then return "cave" end
+ if ts=="FACILITY" or ts=="CEMETERY" or id:find("POKEMON_TOWER",1,true) or id:find("ROCKET_HIDEOUT",1,true) or id:find("SILPH_CO",1,true) or id:find("POWER_PLANT",1,true) or id:find("POKEMON_MANSION",1,true) or id:find("CINNABAR_MANSION",1,true) or id:find("SS_ANNE",1,true) then return "dungeon" end
+ if ts=="OVERWORLD" or ts=="PLATEAU" then return "overworld" end
+ -- Ordinary houses, shops, centers, gyms and unsupported interiors are not dungeons.
+ return nil
+end
 local function weights(game,native,partyEnabled,bagEnabled,repelEnabled,rareEnabled)
  local w=copy(native)
  if not game or not game.save or not game.data then return w end
@@ -976,11 +1016,12 @@ local function weights(game,native,partyEnabled,bagEnabled,repelEnabled,rareEnab
   table.sort(ids,function(a,b) if w[a]==w[b] then return a<b end return w[a]<w[b] end)
   if #ids>1 then local lo,hi=ids[1],ids[#ids];if cpViola then w[lo]=w[lo]*2 else w[lo],w[hi]=w[hi],w[lo] end end
  end
- if rareEnabled and not bag.RARE_CANDY and support(game,"party_rare") then
+ local rareCount=rareEnabled and not bag.RARE_CANDY and supportCount(game,"party_rare") or 0
+ if rareCount>0 then
   local lo,hi=math.huge,0
   for _,n in pairs(native) do if n>0 then lo=math.min(lo,n);hi=math.max(hi,n) end end
   if lo<hi then
-   for id,n in pairs(native) do if n==lo then w[id]=w[id]*(cpViola and 1.5 or 2) end end
+   for id,n in pairs(native) do if n==lo then w[id]=w[id]*(1+rareCount*(cpViola and .5 or 1)) end end
   end
  end
  local rf
@@ -1675,6 +1716,14 @@ return function(mod)
   CELADON.CeladonMart4F.TEXT_CELADONMART4F_CLERK={"FIRE_STONE","WATER_STONE","THUNDER_STONE","LEAF_STONE","LINK_CORD"}
   CELADON.CeladonMart5F.TEXT_CELADONMART5F_CLERK2={"HP_UP","PROTEIN","IRON","CARBOS","CALCIUM","PP_UP"}
  end
+ local function addItem(id,name,price,effect,fn)
+  mod.content.item_effects:register(effect,{field=true,battle=false,needsTarget=true,use=fn})
+  if mod.content.items:get(id) then mod.content.items:patch(id,{name=name,price=price,effect=effect,needsTarget=true,tossable=true,keyItem=false})
+  else mod.content.items:register(id,{id=id,name=name,price=price,effect=effect,needsTarget=true,tossable=true}) end
+ end
+ addItem("LINK_CORD","LINK CORD",cpViola and 3500 or 2500,"CP_ITEMS_LINK",linkEffect)
+ addItem("BOTTLE_CAP","BOTTLE CAP",PRICE_CAP,"CP_ITEMS_CAP",function(ctx) return maxDVs(ctx,false) end)
+ addItem("GOLD_BOTTLE_CAP","GOLD B.CAP",PRICE_GOLD,"CP_ITEMS_GOLD",function(ctx) return maxDVs(ctx,true) end)
  local game, lastRepel, pending, lastWild, lastFishing
  local rewardsOn=true
  local installed=setmetatable({},{__mode="k"})
@@ -1737,8 +1786,8 @@ return function(mod)
   {key="party_repel",label="PARTY 4-6 GHOST REPEL",default="on"},
   {key="party_escape",label="PARTY 4-6 ESCAPE BLOCK",default="on"},
   {key="party_sleep",label="PARTY 4-6 WILD SLEEP",default="on"},
-  {key="party_treasure",label="MEOWTH: TREASURE HUNTER",default="on"},
-  {key="party_aquatic",label="GOLDUCK: AQUATIC EXPERT",default="on"},
+  {key="party_treasure",label="HABITAT TREASURE HUNTERS",default="on"},
+  {key="party_aquatic",label="PSYDUCK/GOLDUCK: AQUATIC EXPERT",default="on"},
   {key="party_rare",label="DITTO: ADAPTABILITY",default="on"},
   {key="bag_encounters",label="BAG ENCOUNTER EFFECTS",default="on"},
   {key="auto_repel",label="REPEL AUTO REUSE",default="on"},
@@ -1820,6 +1869,7 @@ return function(mod)
    local d,_,active=supportAt(g,index)
    if not d then return nil end
    if not active or not enabled(d.kind) then return d.label.." [OFF]" end
+   if d.stackable then return d.label..(d.habitat and d.habitat~=treasureHabitat(g) and " [AREA OFF]" or " [ON]") end
    local best,mon=support(g,d.kind)
    local _,this=supportAt(g,index)
    return d.label..(best and mon==this and " [ON]" or " [SUPPRESSED]")
@@ -1828,7 +1878,7 @@ return function(mod)
   rescueFishing=function(g,enc,pool,rng) return rescueFishing(g,enc,pool,enabled,rng) end,
   signature=function(g)
    local parts={option("bag_encounters"),option("party_repel"),option("party_rare")};local bag=bagSet(g)
-   parts[#parts+1]=(enabled("party_rare") and support(g,"party_rare")) and "DITTO" or ""
+   parts[#parts+1]="DITTO:"..tostring(enabled("party_rare") and supportCount(g,"party_rare") or 0)
    local repel=enabled("party_repel") and support(g,"party_repel")
    parts[#parts+1]=repel and tostring(repel.rank) or "0"
    local ids={};for id in pairs(bag) do ids[#ids+1]=id end;table.sort(ids)
@@ -1964,7 +2014,7 @@ return function(mod)
    if not input or type(input.isDown)~="function" or not input:isDown("b") then return base end
   end
   local factor=tonumber(option(k)) or 1
-  if ctx.surfing and enabled("party_aquatic") and support(ctx.game or game,"party_aquatic") then factor=math.min(2,factor*(cpViola and 1.15 or 1.25)) end
+  if ctx.surfing and enabled("party_aquatic") then local n=supportCount(ctx.game or game,"party_aquatic");if n>0 then factor=math.min(2,factor*(1+n*(cpViola and .15 or .25))) end end
   if factor>1 and type(base)=="number" then return math.max(1,math.floor(base/factor+.5)) end
   return base
  end)
@@ -1997,14 +2047,6 @@ return function(mod)
  for id,def in mod.content.items:each() do if id:match("^HM_") or (def.machine and def.machine.kind=="HM") then patch(id,{price=0,tossable=false}) end end
  patch("ESCAPE_ROPE",{price=0,tossable=false})
  patch("POKE_DOLL",{tossable=false})
- local function addItem(id,name,price,effect,fn)
-  mod.content.item_effects:register(effect,{field=true,battle=false,needsTarget=true,use=fn})
-  if mod.content.items:get(id) then patch(id,{price=price,effect=effect,needsTarget=true})
-  else mod.content.items:register(id,{id=id,name=name,price=price,effect=effect,needsTarget=true,tossable=true}) end
- end
- addItem("LINK_CORD","LINK CORD",cpViola and 3500 or 2500,"CP_ITEMS_LINK",linkEffect)
- addItem("BOTTLE_CAP","BOTTLE CAP",PRICE_CAP,"CP_ITEMS_CAP",function(ctx) return maxDVs(ctx,false) end)
- addItem("GOLD_BOTTLE_CAP","GOLD B.CAP",PRICE_GOLD,"CP_ITEMS_GOLD",function(ctx) return maxDVs(ctx,true) end)
  -- CP02 FIX 1: text_pointers is a deep/array-appending registry.
  -- patch() concatenates the vanilla/custom mart arrays. Instead, override()
  -- replaces the complete map record once, with non-mart bindings preserved.
@@ -2236,21 +2278,33 @@ return function(mod)
  local partyHealUsed=setmetatable({},{__mode="k"})
  local treasureUsed=setmetatable({},{__mode="k"})
  local aquaticBattles=setmetatable({},{__mode="k"})
+ local treasureContexts=setmetatable({},{__mode="k"})
  local pendingTreasure
  -- Only low-value repeatable consumables, using native Bag capacity.
  -- Roll once per completed battle; visual feedback waits for an idle field state.
  local function treasure(g,b,ev)
   if treasureUsed[b] or b.demo or b.safari then return end
   if not ((b.kind=="trainer" and ev.result=="win") or (b.kind=="wild" and (ev.result=="win" or ev.result=="catch" or ev.result=="caught"))) then return end
-  local aquatic=b.kind=="wild" and aquaticBattles[b]==g.save and enabled("party_aquatic") and support(g,"party_aquatic")
-  local meowth=enabled("party_treasure") and support(g,"party_treasure")
-  if not aquatic and not meowth then return end
+  local record=treasureContexts[b]
+  if not record or record.save~=g.save then return end
+  local habitat=record.habitat
+  local aquatic=b.kind=="wild" and aquaticBattles[b]==g.save
+  if aquatic then habitat="aquatic" end
+  local countTreasure,treasureMons=0,{}
+  if habitat=="aquatic" then
+   if aquatic and enabled("party_aquatic") then countTreasure,treasureMons=supportCount(g,"party_aquatic") end
+  elseif habitat and enabled("party_treasure") then countTreasure,treasureMons=supportCount(g,"party_treasure",habitat) end
+  if countTreasure==0 then return end
   treasureUsed[b]=true
   local rng=(love and love.math and love.math.random) or math.random
-  if rng(1,100)>(cpViola and 10 or 25) then return end
+  -- One additive chance per qualifying, conscious support slot. Preserve
+  -- the original cap of a single low-value, repeatable item per battle.
+  local roll=rng(1,100);local rate=cpViola and 10 or 25
+  if roll>math.min(100,rate*countTreasure) then return end
+  local mon=treasureMons[math.ceil(roll/rate)]
   local pool={}
-  local source=aquatic and "GOLDUCK" or "MEOWTH"
-  local candidates=aquatic and {"FRESH_WATER","POTION","ANTIDOTE","GREAT_BALL","SUPER_POTION"} or {"POTION","POKE_BALL","ANTIDOTE","AWAKENING","PARLYZ_HEAL","BURN_HEAL","ICE_HEAL"}
+  local source=mon.species
+  local candidates=habitat=="aquatic" and {"FRESH_WATER","POTION","ANTIDOTE","GREAT_BALL","SUPER_POTION"} or {"POTION","POKE_BALL","ANTIDOTE","AWAKENING","PARLYZ_HEAL","BURN_HEAL","ICE_HEAL"}
   for _,id in ipairs(candidates) do
    if g.data.items[id] and not cpIsUnique(g,id) then pool[#pool+1]=id end
   end
@@ -2447,6 +2501,7 @@ return function(mod)
   if not (b and b.enemy and b.kind) then b=ev and ev.battle end
   if not b or seenBattles[b] then return end
   seenBattles[b]=true;profiles.battleStart(game,b)
+  treasureContexts[b]={save=game.save,habitat=treasureHabitat(game)}
   if (b.kind=="wild" or b.kind=="trainer") and not b.demo then
    local function protect(method)
     local original=b[method]

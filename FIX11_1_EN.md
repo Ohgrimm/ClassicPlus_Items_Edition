@@ -1,0 +1,5 @@
+# Classic Plus — Items | 0.2.0-alpha.7-fix.11.1
+
+Fix 11.1 matches the integrated Complete Items module. Living Pokémon in slots 4–6 stack eligible habitat passives: Meowth/Persian outdoors, Diglett/Dugtrio caves, Paras/Parasect forests, Rattata/Raticate other dungeons, Psyduck/Golduck fishing/Surf, Ditto rare encounters. Treasure per slot +25/+10 percentage points (Ohgrimm/Viola), one common item max; fishing rescue +25/+15 pp, Surf +25/+15% (2x cap); Ditto +100/+50% rarest weight. Legacy supports preserved. Early custom item ID registration and inert reserved IDs in Original protect existing saves.
+
+**Validation:** 1454 passing synthetic assertions; Lua syntax and ZIP integrity checked. Historical fixture failures also reproduce on the unchanged predecessor: test_coin_case.lua: assertion 160; test_hiker_collision.lua: collision expected false got nil. Android testing pending. Back up a save that still has the custom items; items already deleted by save validation cannot be automatically reconstructed. Install only Complete OR the standalone editions.
