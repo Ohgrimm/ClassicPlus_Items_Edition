@@ -1,3 +1,96 @@
+-- Profile switch is launcher/restart-only. Preference namespaces are separate;
+-- reward flags, native items, records, league counters and other progression are shared.
+local function cpProfileAttach(raw,edition,defaults,preferenceKeys)
+ local row={key="edition_profile",label="PROFILE (RESTART)",type="choice",default="ohgrimm",choices={{"ORIGINAL","original"},{"OHGRIMM","ohgrimm"},{"VIOLA","viola"}}}
+ local native=raw.options or {}
+ if type(native.define)=="function" then pcall(function()native:define({row})end) end
+ local ok,selected=pcall(function()return native:get(row.key)end)
+ if not ok or (selected~="original" and selected~="viola" and selected~="ohgrimm") then selected="ohgrimm" end
+ local function clone(t) local a={} for k,v in pairs(t or {})do a[k]=v end return a end
+ local prefix=selected=="viola" and "viola_" or ""
+ local actualDefaults={}
+ local opts={}
+ function opts:define(rows)
+  local out={row}
+  for _,r in ipairs(rows or {}) do
+   local x=clone(r);x.key=prefix..r.key
+   if selected=="viola" and defaults[r.key]~=nil then x.default=defaults[r.key] end
+   if r.visible_if and r.visible_if.key then x.visible_if=clone(r.visible_if);x.visible_if.key=prefix..r.visible_if.key end
+   actualDefaults[r.key]=x.default
+   out[#out+1]=x
+  end
+  if type(native.define)=="function" then return native:define(out) end
+ end
+ function opts:get(k)
+  if k==row.key then return selected end
+  local v
+  if type(native.get)=="function" then v=native:get(prefix..k) end
+  if v==nil and selected=="viola" then return actualDefaults[k] end
+  return v
+ end
+ if type(native.set)=="function" then function opts:set(k,v)if k==row.key then return native:set(k,v) end return native:set(prefix..k,v)end end
+ local save=raw.save
+ if selected=="viola" and save then
+  local original=save
+  save={
+   get=function(_,k,d)return original:get(preferenceKeys[k] and "viola."..k or k,d)end,
+   set=function(_,k,v)return original:set(preferenceKeys[k] and "viola."..k or k,v)end,
+  }
+ end
+ local mod=setmetatable({options=opts,save=save,cpEditionProfile=selected},{__index=raw})
+ if raw.exports then raw.exports.editionProfile=function()return selected end end
+ if selected=="original" then
+  -- Original suppresses the module entirely. Keep custom IDs available as inert
+  -- placeholders so a preexisting campaign can retain them.
+  opts:define({})
+  if edition=="items" and raw.content and raw.content.items and raw.content.item_effects then
+   local registry=raw.content.items
+   local effect="CP_ORIGINAL_RESERVED"
+   raw.content.item_effects:register(effect,{field=true,battle=false,needsTarget=false,use=function()return "failed",{"CP item: switch profile to use."}end})
+   for _,r in ipairs({{"LINK_CORD","LINK CORD"},{"BOTTLE_CAP","BOTTLE CAP"},{"GOLD_BOTTLE_CAP","GOLD B.CAP"}}) do
+    if not registry:get(r[1]) then registry:register(r[1],{id=r[1],name=r[2],price=0,effect=effect,needsTarget=false,tossable=false}) end
+   end
+  end
+  -- Explicit, irreversible conversion via launcher, only when requested.
+  if edition=="items" then
+   opts:define({{key="original_convert",label="CONVERT CP ITEMS (PERMANENT)",type="choice",default="off",choices={{"KEEP","off"},{"CONVERT","on"}}}})
+   local seen=setmetatable({},{__mode="k"})
+   local conversion={LINK_CORD={"RARE_CANDY",2},BOTTLE_CAP={"PP_UP",1},GOLD_BOTTLE_CAP={"RARE_CANDY",5}}
+   local function convert(g)
+    local s=g and g.save;if not s or seen[s] or opts:get("original_convert")~="on" then return end
+    seen[s]=true
+    local ok,Bag=pcall(require,"src.inventory.Bag");if not ok or not Bag then return end
+    -- One source unit per operation; never remove it before receiving compensation.
+    -- If native storage is full, keep the source untouched and retry on later reload.
+    for _,spec in ipairs({{s.inventory,Bag.add,Bag.remove},{s.pcItems,Bag.pcAdd,Bag.pcRemove}}) do
+     local inventory,add,remove=spec[1],spec[2],spec[3]
+     if type(inventory)=="table" and type(add)=="function" and type(remove)=="function" then
+      for _,src in ipairs({"LINK_CORD","BOTTLE_CAP","GOLD_BOTTLE_CAP"}) do
+       local r=conversion[src];local n=math.min(9999,math.floor(tonumber(inventory[src]) or 0))
+       if g.data and g.data.items and g.data.items[r[1]] then
+        for _=1,n do
+         local before=tonumber(inventory[src]) or 0;local dst=tonumber(inventory[r[1]]) or 0
+         local added,res=pcall(add,s,r[1],r[2],g.data)
+         if not added or (tonumber(inventory[r[1]]) or 0)~=dst+r[2] then break end
+         local removed=pcall(remove,s,src,1,g.data)
+         if not removed or (tonumber(inventory[src]) or 0)~=before-1 then
+          pcall(remove,s,r[1],r[2],g.data);break
+         end
+        end
+       end
+      end
+     end
+    end
+   end
+   if raw.events and raw.events.on then raw.events:on("game.ready",function(ev)convert(ev and ev.game)end) end
+   if raw.hooks and raw.hooks.wrap then raw.hooks:wrap("input.step",function(next,g,dt)convert(g);return next(g,dt)end)end
+  end
+ end
+ return mod,selected
+end
+
+local cpViola=false
+local cpCornerCoins=10000
 -- Classic Plus - Items Edition, CP01 + CP02. Original mod code.
 -- Gen1recomp native mod API 3. No ROM, assets, or save data included.
 local PRICE_CAP, PRICE_GOLD = 5000, 100000 -- provisional
@@ -126,7 +219,7 @@ local function pocketOf(game,id)
  if not id or type(id)~="string" then return "misc" end
  if def.machine or id:match("^TM_") or id:match("^HM_") or id:match("^TM%d+$") or id:match("^HM%d+$") then return "machines" end
  if def.ball or BALL_BOOST and BALL_BOOST[id] then return "balls" end
- if def.keyItem or KEY_ITEMS[id] then return "keys" end
+ if def.keyItem or KEY_ITEMS[id] or (def.tossable==false and (def.stackable==false or def.maxStack==1) and (def.sellable==false or tonumber(def.price or 0)==0)) then return "keys" end
  if MEDICINE[id] then return "medicine" end
  return "misc"
 end
@@ -195,7 +288,7 @@ local function strongest(game,bonuses)
 end
 local function currencyFactor(game,enabled)
  local bag=bagSlots(game);local factor=1
- if enabled("trainer_payout") then for _,id in ipairs(bag) do if id=="COIN_CASE" then factor=factor*10;break end end end
+ if enabled("trainer_payout") then for _,id in ipairs(bag) do if id=="COIN_CASE" then factor=factor*(cpViola and 2 or 10);break end end end
  return factor
 end
 -- Recover a failed fishing roll only in a real pool; no invented species.
@@ -211,6 +304,11 @@ local function rescueFishing(game,enc,pool,enabled,rng)
 end
 local function catchMultiplier(game,enabled)
  local m=1
+ if cpViola then
+  local doll=enabled("catch_assist") and bagSet(game).POKE_DOLL and DOLL_MULT or 1
+  local ball=enabled("ball_factor") and 1+strongest(game,BALL_BOOST) or 1
+  return math.max(doll,ball)
+ end
  if enabled("catch_assist") and bagSet(game).POKE_DOLL then m=m*DOLL_MULT end
  if enabled("ball_factor") then m=m*(1+strongest(game,BALL_BOOST)) end
  return m
@@ -228,24 +326,66 @@ local function pocketTitle(g,p)
  local pt={misc="OUTROS",medicine="MEDICINA",balls="POKE BOLAS",machines="TM / HM",keys="CHAVES",passives="PASSIVOS"}
  return (cpLocale(g) and pt or en)[p]
 end
-local function installPocketMenu(g,enabled)
- local BagMenu=safeRequire("src.ui.BagMenu")
- local Bag=safeRequire("src.inventory.Bag")
- if not BagMenu or not Bag or not BagMenu.new or pocketMenus[BagMenu] then return end
- pocketMenus[BagMenu]=true
- local nativeNew=BagMenu.new
- local last,positions=setmetatable({},{__mode="k"}),setmetatable({},{__mode="k"})
- BagMenu.new=function(game,opts)
-  local list=nativeNew(game,opts)
+local show
+local function cpItemDescription(g,id)
+ local d=g.data.items[id] or {}
+ local name=tostring(d.name or id)
+ local details={}
+ if HEAL[id] then details[#details+1]="RECOVERS "..HEAL[id].." HP."
+ elseif id=="MAX_POTION" then details[#details+1]="RESTORES ALL HP."
+ elseif id=="FULL_RESTORE" then details[#details+1]="RESTORES HP AND STATUS."
+ elseif id=="REVIVE" then details[#details+1]="REVIVES WITH HALF HP."
+ elseif id=="MAX_REVIVE" then details[#details+1]="REVIVES WITH FULL HP."
+ elseif id=="RARE_CANDY" then details[#details+1]="RAISES LEVEL BY 1. ACTIVE SLOT: "..(cpViola and "2X RAREST ENCOUNTER WEIGHT." or "SWAPS RAREST/COMMONEST WEIGHT.")
+ elseif id=="BOTTLE_CAP" then details[#details+1]="MAXIMIZES ONE DV. ACTIVE SLOT: "..(cpViola and "20% WILD DV CHECK." or "IMPROVES WILD DVs.")
+ elseif id=="GOLD_BOTTLE_CAP" then details[#details+1]="MAXIMIZES ALL DVs. ACTIVE SLOT: "..(cpViola and "25% PERFECT WILD CHECK." or "PERFECT WILD DVs.")
+ elseif id=="LINK_CORD" then details[#details+1]="EVOLVES ELIGIBLE TRADE SPECIES."
+ elseif id=="NUGGET" then details[#details+1]="SELL FOR MONEY. NO PASSIVE EFFECT."
+ elseif id=="TOWN_MAP" then details[#details+1]="OPENS THE WORLD MAP."
+ elseif id=="ITEMFINDER" then details[#details+1]="LOCATES GROUND OR HIDDEN ITEMS; ACTIVE SLOT AUTO MODE."
+ elseif id=="BICYCLE" then details[#details+1]="FASTER TRAVEL WHERE RIDING IS ALLOWED."
+ elseif id=="POKEDEX" then details[#details+1]="RECORDS SEEN AND CAUGHT SPECIES."
+ elseif id=="OLD_AMBER" or id=="HELIX_FOSSIL" or id=="DOME_FOSSIL" then details[#details+1]="REVIVE AT CINNABAR LAB."
+ elseif id=="LUCKY_EGG" then details[#details+1]="ACTIVE SLOT: "..(cpViola and "1.25X" or "1.5X").." XP. DOES NOT STACK WITH EXP BOOST."
+ elseif id=="CARD_KEY" then details[#details+1]="OPENS THE SILPH CO. LOCKED DOORS."
+ elseif id=="LIFT_KEY" then details[#details+1]="OPERATES ROCKET HIDEOUT LIFT."
+ elseif id=="SECRET_KEY" then details[#details+1]="OPENS CINNABAR GYM."
+ elseif id=="SILPH_SCOPE" then details[#details+1]="REVEALS GHOSTS IN POKEMON TOWER."
+ elseif id=="GOLD_TEETH" then details[#details+1]="RETURN TO THE SAFARI WARDEN."
+ elseif id=="SS_TICKET" or id=="S_S_TICKET" then details[#details+1]="BOARDS S.S. ANNE."
+ elseif id=="BIKE_VOUCHER" then details[#details+1]="EXCHANGE FOR A BICYCLE."
+ elseif id=="OAKS_PARCEL" then details[#details+1]="DELIVER TO PROFESSOR OAK."
+ elseif id=="POKE_DOLL" then details[#details+1]="ACTIVE SLOT: CATCH FACTOR X"..DOLL_MULT.."."
+ elseif id=="COIN_CASE" then details[#details+1]="STORES COINS. ACTIVE SLOT: PAYOUT X"..(cpViola and 2 or 10).."."
+ elseif id=="ESCAPE_ROPE" then details[#details+1]="REUSABLE DUNGEON EXIT. OPTIONAL WILD ESCAPE BLOCK."
+ elseif id=="POKE_FLUTE" then details[#details+1]="WAKES SLEEPING POKEMON. ACTIVE SLOT: AUTO WAKE."
+ elseif id=="EXP_ALL" then details[#details+1]=cpViola and "ACTIVE SLOT: 75% BASE XP PER LIVING PARTY MEMBER; SOLO FULL XP." or "ACTIVE SLOT: FULL PARTY XP; OPTIONAL 1.5X BOOST."
+ elseif BALL_BOOST[id] then details[#details+1]="ACTIVE SLOT: +"..math.floor(BALL_BOOST[id]*100+.5).."% CATCH FACTOR. STRONGEST ONLY."
+ elseif ROD_BOOST[id] then details[#details+1]="ACTIVE SLOT: "..math.floor(ROD_BOOST[id]*100+.5).."% FAILED BITE RESCUE. STRONGEST ONLY."
+ elseif REPEL_STEPS[id] then details[#details+1]="REPELS LOWER LEVEL WILD POKEMON FOR "..REPEL_STEPS[id].." STEPS. STRONGEST PASSIVE ONLY."
+ elseif STONES[id] then details[#details+1]="EVOLUTION STONE. ACTIVE SLOT: "..(cpViola and "1.6X" or "3X").." MATCHING ENCOUNTER WEIGHT."
+ elseif d.machine then details[#details+1]="TEACHES "..tostring(d.machine.move or "A MOVE")..". REUSABLE."
+ elseif MEDICINE[id] then
+  local effects={ANTIDOTE="CURES POISON.",BURN_HEAL="CURES BURN.",ICE_HEAL="CURES FREEZE.",AWAKENING="CURES SLEEP.",PARLYZ_HEAL="CURES PARALYSIS.",PARALYZE_HEAL="CURES PARALYSIS.",FULL_HEAL="CURES STATUS.",ETHER="RESTORES 10 PP OF ONE MOVE.",MAX_ETHER="RESTORES ALL PP OF ONE MOVE.",ELIXER="RESTORES 10 PP PER MOVE.",ELIXIR="RESTORES 10 PP PER MOVE.",MAX_ELIXER="RESTORES ALL MOVE PP.",MAX_ELIXIR="RESTORES ALL MOVE PP.",HP_UP="TRAINS HP.",PROTEIN="TRAINS ATTACK.",IRON="TRAINS DEFENSE.",CARBOS="TRAINS SPEED.",CALCIUM="TRAINS SPECIAL.",PP_UP="INCREASES MAX PP."}
+  details[#details+1]=effects[id] or "BATTLE / TRAINING ITEM."
+ else details[#details+1]=tostring(d.description or (d.keyItem and "KEY ITEM." or "GENERAL ITEM.")) end
+ return name.."\n"..table.concat(details,"\n")
+end
+local pocketInstances=setmetatable({},{__mode="k"})
+local last,positions=setmetatable({},{__mode="k"}),setmetatable({},{__mode="k"})
+local function attachPocketMenu(game,list,opts,enabled)
+  local Bag=safeRequire("src.inventory.Bag")
+  if not Bag or not list or pocketInstances[list] or list.cpBagUnfiltered then return list end
   local bridge=game and game.cpEditionBridgeV1 and game.cpEditionBridgeV1.items
   if not bridge or not bridge.pockets or opts and (opts.cpAll or opts.battle and (opts.battle.demo or opts.battle.safari)) or not list or type(list.items)~="table" or type(list.onChoose)~="function" or type(list.update)~="function" or type(list.draw)~="function" then return list end
   local tabs={"misc","medicine","balls","machines","keys","passives"}
-  local tab=opts and opts.battle and 3 or last[game.save] or 1
+  pocketInstances[list]=true
+  local tab=opts and opts.passives and 6 or opts and opts.battle and 3 or math.min(5,last[game.save] or 1)
   local nativeChoose,baseUpdate,baseDraw=list.onChoose,list.update,list.draw
   local cancel=list.items[#list.items]
   local displayed,anchor
   local function remember()
-   if opts and opts.battle then return end
+   if tab==6 or opts and opts.battle then return end
    local row=list.items and list.items[list.index]
    positions[game.save]=positions[game.save] or {}
    local p={id=row and row.value,slot=row and row.slot,index=list.index,scroll=list.scroll}
@@ -264,19 +404,20 @@ local function installPocketMenu(g,enabled)
      local effect
      if BALL_BOOST[id] and enabled("ball_factor") and BALL_BOOST[id]==bestBall then effect="+"..math.floor(bestBall*100+.5).."%"
      elseif ROD_BOOST[id] and enabled("rod_bite") and ROD_BOOST[id]==bestRod then effect=math.floor(bestRod*100+.5).."%"
-     elseif id=="POKE_DOLL" and enabled("catch_assist") then effect="2X"
-     elseif id=="COIN_CASE" and enabled("trainer_payout") then effect="10X"
+     elseif id=="POKE_DOLL" and enabled("catch_assist") then effect=tostring(DOLL_MULT).."X"
+     elseif id=="COIN_CASE" and enabled("trainer_payout") then effect=cpViola and "2X" or "10X"
      elseif id=="POKE_FLUTE" and enabled("flute_wake") then effect="WAKE"
      elseif id=="ESCAPE_ROPE" and enabled("escape_prevention") then effect="BLOCK"
-     elseif id=="EXP_ALL" and enabled("exp_share") then effect=enabled("exp_share_boost") and "1.5X" or "XP"
-     elseif id=="LUCKY_EGG" and game.data.items.LUCKY_EGG then effect="1.5X"
+     elseif id=="EXP_ALL" and enabled("exp_share") then effect=cpViola and "75% XP" or enabled("exp_share_boost") and "1.5X" or "XP"
+     elseif id=="LUCKY_EGG" and game.data.items.LUCKY_EGG then effect=cpViola and "1.25X" or "1.5X"
      elseif enabled("bag_encounters") and (STONES[id] or id=="RARE_CANDY" or id=="REPEL" or id=="SUPER_REPEL" or id=="MAX_REPEL") then effect="ODDS"
-     elseif enabled("wild_dvs") and (id=="GOLD_BOTTLE_CAP" or id=="BOTTLE_CAP") then effect="DVs"
+     elseif enabled("wild_dvs") and (id=="GOLD_BOTTLE_CAP" or id=="BOTTLE_CAP" and not activeSet.GOLD_BOTTLE_CAP) then effect="DVs"
      elseif id=="ITEMFINDER" or id=="BICYCLE" then effect="SLOT" end
      if effect then entry.sub=effect;entry.count=nil;entry.readOnly=true;all[#all+1]=entry;used[id]=true end
     end
    end
    if p=="passives" and #all==0 then all[1]={label=cpLocale(game) and "SEM EFEITOS" or "NO EFFECTS",readOnly=true} end
+   if p=="passives" then all[#all+1]={label="PASSIVE GUIDE",guide=true,readOnly=true} end
    all[#all+1]=cancel and cancel.cancel and cancel or {cancel=true,label="CANCEL"}
    list.items=all;displayed=all;list.title=pocketTitle(game,p)
    if reset then
@@ -295,8 +436,14 @@ local function installPocketMenu(g,enabled)
    list.scroll=math.max(list.scroll,list.index-maxRows)
   end
   local function ensure() if list.items~=displayed then refresh(false) end end
+  local function info(item)
+   if not item or item.cancel then return end
+   if item.guide then return show(game,"FIRST 6 SLOTS PER POCKET.\nSTRONGEST IN EACH FAMILY ONLY.\nA / START: ITEM DETAILS.") end
+   if item.value then return show(game,cpItemDescription(game,item.value)) end
+  end
   local function swap(item,l)
-   if tabs[tab]=="passives" or not item or item.cancel then return end
+   if tab==6 then return info(item) end
+   if not item or item.cancel then return end
    if not l.swapIndex then l.swapIndex=l.index;return end
    local from=l.items[l.swapIndex]
    if from and from.cpPhysical and item.cpPhysical and l.swapIndex~=l.index then
@@ -306,7 +453,7 @@ local function installPocketMenu(g,enabled)
   list.onSelectKey=swap
   list.onChoose=function(item,l)
    if item and item.cancel then return nativeChoose(item,l) end
-   if tabs[tab]=="passives" or item and item.readOnly then return end
+   if tab==6 or item and item.readOnly then return info(item) end
    if list.swapIndex then return swap(item,list) end
    remember()
    return nativeChoose(item,l)
@@ -314,9 +461,11 @@ local function installPocketMenu(g,enabled)
   list.update=function(self,dt)
    ensure()
    local input=game.input
+   if input:wasPressed("start") or input:wasPressed("y") then return info(self.items[self.index]) end
    local delta=input:wasPressed("left") and -1 or input:wasPressed("right") and 1 or 0
    if delta~=0 then
-    remember();tab=(tab-1+delta)%#tabs+1;last[game.save]=tab;refresh(true)
+    if tab==6 then return end
+    remember();tab=(tab-1+delta)%5+1;last[game.save]=tab;refresh(true)
     game.bagSavedMenuItem,game.bagListScrollOffset=0,0
     return
    end
@@ -332,13 +481,34 @@ local function installPocketMenu(g,enabled)
     local graphics=love.graphics
     graphics.push("all")
     graphics.setColor(0,0,0,1)
-    Font.draw("< "..pocketTitle(game,tabs[tab]).." >",40,24)
+    Font.draw(tab==6 and "PASSIVES" or "< "..pocketTitle(game,tabs[tab]).." >",40,24)
     graphics.pop()
    end
   end
+  list.cpOpenPassives=function() remember();tab=6;refresh(true) end
   refresh(true)
   return list
- end
+end
+local function attachVisibleBag(g,list,enabled,force)
+ if not list or list.cpBagUnfiltered then return end
+ if not (list.screenId=="BagMenu" or (list.kind=="bag" and list.closeStartMenu)) then return end
+ if not force and not list.closeStartMenu then return end
+ attachPocketMenu(g,list,{passives=g.cpOpenPassives==true},enabled)
+ if g.cpOpenPassives and list.cpOpenPassives then list.cpOpenPassives();g.cpOpenPassives=nil end
+end
+local function installPocketMenu(g,enabled)
+ local BagMenu=safeRequire("src.ui.BagMenu")
+ if not BagMenu or not BagMenu.new or pocketMenus[BagMenu] then return end
+ local nativeNew=BagMenu.new
+ local ok=pcall(function()
+  BagMenu.new=function(game,opts)
+   local list=nativeNew(game,opts)
+   if opts and opts.cpAll then if list then list.cpBagUnfiltered=true end;return list end
+   if opts and opts.battle and (opts.battle.demo or opts.battle.safari) then if list then list.cpBagUnfiltered=true end;return list end
+   return attachPocketMenu(game,list,opts or {passives=game.cpOpenPassives==true},enabled)
+  end
+ end)
+ if ok then pocketMenus[BagMenu]=true end
 end
 -- The native shop performs all purchase/sale validation and money changes.
 -- Restore the list cursor only when it becomes active after a transaction.
@@ -396,15 +566,21 @@ end
 local function installExpShare(wrap,enabled)
  local awardedMon=nil
  local luckyAward=false
+ local recipientCount=1
  local gainHook=wrap("exp.gain",function(next,ctx)
   if awardedMon and type(ctx)=="table" and ctx.mon==awardedMon then
    local full=copy(ctx);full.participants=1
    local xp=next(full)
+   if cpViola and type(xp)=="number" then
+    local factor=recipientCount>1 and .75 or 1
+    if enabled("exp_share_boost") or luckyAward then factor=factor*1.25 end
+    return math.floor(xp*factor)
+   end
    if type(xp)=="number" and (enabled("exp_share_boost") or luckyAward) then return math.floor(xp*1.5) end
    return xp
   end
   local xp=next(ctx)
-  if luckyAward and type(xp)=="number" then return math.floor(xp*1.5) end
+  if luckyAward and type(xp)=="number" then return math.floor(xp*(cpViola and 1.25 or 1.5)) end
   return xp
  end)
  if not gainHook then return false end
@@ -433,6 +609,7 @@ local function installExpShare(wrap,enabled)
     seen[mon]=true;recipients[#recipients+1]=mon
    end
   end
+  recipientCount=#recipients
   for _,mon in ipairs(recipients) do
    local previous=awardedMon;awardedMon=mon
    local applied,err=pcall(ctx.applyShare,mon,#recipients,"expAll")
@@ -484,7 +661,7 @@ local function weights(game,native,partyEnabled,bagEnabled)
   local ids={}
   for id,x in pairs(w) do if x>0 then ids[#ids+1]=id end end
   table.sort(ids,function(a,b) if w[a]==w[b] then return a<b end return w[a]<w[b] end)
-  if #ids>1 then local lo,hi=ids[1],ids[#ids];w[lo],w[hi]=w[hi],w[lo] end
+  if #ids>1 then local lo,hi=ids[1],ids[#ids];if cpViola then w[lo]=w[lo]*2 else w[lo],w[hi]=w[hi],w[lo] end end
  end
  local rf
  for _,id in ipairs(REPEL_ORDER) do if bag[id] then rf=REPEL_FACTOR[id];break end end
@@ -496,15 +673,15 @@ local function weights(game,native,partyEnabled,bagEnabled)
     local p=party[i]
     if p and p.species and (p.hp==nil or p.hp>0) and mons[p.species] then
      local shared=commonTypes(d,mons[p.species])
-     if p.species==id then m=m*4
-     elseif f[id] and f[id]==f[p.species] then m=m*3
-     elseif shared>=2 then m=m*2
-     elseif shared==1 then m=m*1.5 end
+     if p.species==id then m=m*(cpViola and 1.75 or 4)
+     elseif f[id] and f[id]==f[p.species] then m=m*(cpViola and 1.5 or 3)
+     elseif shared>=2 then m=m*(cpViola and 1.3 or 2)
+     elseif shared==1 then m=m*(cpViola and 1.15 or 1.5) end
     end
    end
   end
   for _,e in ipairs(d and d.evolutions or {}) do
-   if STONES[e.item] and bag[e.item] then m=m*3;break end
+   if STONES[e.item] and bag[e.item] then m=m*(cpViola and 1.6 or 3);break end
   end
   if isOwned(game,id) then
    -- Repel wins when the antagonistic items are combined.
@@ -600,7 +777,7 @@ local function linkEffect(ctx)
  if not to or not ctx.data.pokemon[to] then return "failed",{"It had no effect."} end
  return "consumed",nil,{evolveTo=to}
 end
-local function show(game,msg,opts)
+show=function(game,msg,opts)
  local TextBox=safeRequire("src.render.TextBox")
  if not (TextBox and game and game.stack and game.stack.push) then return false end
  game.stack:push(TextBox.new(game,msg,nil,opts));return true
@@ -621,52 +798,615 @@ local function sameStock(a,b)
  for i=1,#a do if a[i]~=b[i] then return false end end
  return true
 end
+-- Original CP reward rules derived from Arthur's approved list; native maps are not embedded.
+local CP_REWARDS={
+ {51,"CERULEAN_CAVE_1F","ground","MAX_ELIXER","MAX_ELIXER",6,"all"},
+ {52,"CERULEAN_CAVE_2F","ground","FULL_RESTORE","FULL_RESTORE",6,"all"},
+ {53,"CERULEAN_CAVE_2F","ground","ULTRA_BALL","NUGGET",5,"all"},
+ {54,"CERULEAN_CAVE_B1F","ground","MAX_REVIVE","MAX_REVIVE",6,"all"},
+ {55,"CERULEAN_CAVE_B1F","ground","ULTRA_BALL","SAFARI_BALL",20,"all"},
+ {56,"MT_MOON_1F","ground","ESCAPE_ROPE","FULL_HEAL",6,"all"},
+ {57,"MT_MOON_1F","ground","MOON_STONE","MOON_STONE",5,"all"},
+ {58,"MT_MOON_1F","ground","POTION","NUGGET",5,"all"},
+ {59,"MT_MOON_1F","ground","POTION","SUPER_POTION",6,"all"},
+ {60,"MT_MOON_1F","ground","RARE_CANDY","RARE_CANDY",5,"all"},
+ {61,"MT_MOON_1F","ground","TM12","TM12",1,"all"},
+ {62,"MT_MOON_B2F","ground","HP_UP","HP_UP",24,"all"},
+ {63,"MT_MOON_B2F","ground","TM01","TM01",1,"all"},
+ {64,"POKEMON_MANSION_1F","ground","CARBOS","CARBOS",6,"all"},
+ {65,"POKEMON_MANSION_1F","ground","ESCAPE_ROPE","MAX_ELIXER",6,"all"},
+ {66,"POKEMON_MANSION_2F","ground","CALCIUM","CALCIUM",6,"all"},
+ {67,"POKEMON_MANSION_3F","ground","IRON","IRON",6,"all"},
+ {68,"POKEMON_MANSION_3F","ground","MAX_POTION","MAX_REVIVE",6,"all"},
+ {69,"POKEMON_MANSION_B1F","ground","FULL_RESTORE","FULL_RESTORE",6,"all"},
+ {70,"POKEMON_MANSION_B1F","ground","RARE_CANDY","NUGGET",5,"all"},
+ {71,"POKEMON_MANSION_B1F","ground","SECRET_KEY","SECRET_KEY",1,"all"},
+ {72,"POKEMON_MANSION_B1F","ground","TM14","TM14",1,"all"},
+ {73,"POKEMON_MANSION_B1F","ground","TM22","TM22",1,"all"},
+ {74,"POKEMON_TOWER_3F","ground","ESCAPE_ROPE","RARE_CANDY",5,"all"},
+ {75,"POKEMON_TOWER_4F","ground","AWAKENING","NUGGET",5,"all"},
+ {76,"POKEMON_TOWER_4F","ground","ELIXER","MAX_ELIXER",6,"all"},
+ {77,"POKEMON_TOWER_4F","ground","HP_UP","FULL_RESTORE",6,"all"},
+ {78,"POKEMON_TOWER_5F","ground","NUGGET","NUGGET",5,"all"},
+ {79,"POKEMON_TOWER_6F","ground","RARE_CANDY","RARE_CANDY",5,"all"},
+ {80,"POKEMON_TOWER_6F","ground","X_ACCURACY","GOLD_BOTTLE_CAP",1,"all"},
+ {81,"POWER_PLANT","ground","CARBOS","NUGGET",5,"all"},
+ {82,"POWER_PLANT","ground","HP_UP","BOTTLE_CAP",5,"all"},
+ {83,"POWER_PLANT","ground","RARE_CANDY","RARE_CANDY",5,"all"},
+ {84,"POWER_PLANT","ground","TM25","TM25",1,"all"},
+ {85,"POWER_PLANT","ground","TM33","TM33",1,"all"},
+ {86,"ROCKET_HIDEOUT_B1F","ground","ESCAPE_ROPE","RARE_CANDY",5,"all"},
+ {87,"ROCKET_HIDEOUT_B1F","ground","HYPER_POTION","BOTTLE_CAP",5,"all"},
+ {88,"ROCKET_HIDEOUT_B2F","ground","MOON_STONE","GOLD_BOTTLE_CAP",1,"all"},
+ {89,"ROCKET_HIDEOUT_B2F","ground","NUGGET","NUGGET",5,"all"},
+ {90,"ROCKET_HIDEOUT_B2F","ground","SUPER_POTION","MAX_REVIVE",6,"all"},
+ {91,"ROCKET_HIDEOUT_B2F","ground","TM07","TM07",1,"all"},
+ {92,"ROCKET_HIDEOUT_B3F","ground","RARE_CANDY","RARE_CANDY",5,"all"},
+ {93,"ROCKET_HIDEOUT_B3F","ground","TM10","TM10",1,"all"},
+ {94,"ROCKET_HIDEOUT_B4F","ground","HP_UP","NUGGET",5,"all"},
+ {95,"ROCKET_HIDEOUT_B4F","ground","IRON","BOTTLE_CAP",5,"all"},
+ {96,"ROCKET_HIDEOUT_B4F","ground","LIFT_KEY","LIFT_KEY",1,"all"},
+ {97,"ROCKET_HIDEOUT_B4F","ground","SILPH_SCOPE","SILPH_SCOPE",1,"all"},
+ {98,"ROCKET_HIDEOUT_B4F","ground","TM02","TM02",1,"all"},
+ {99,"ROUTE_2","ground","HP_UP","BOTTLE_CAP",1,"all"},
+ {100,"ROUTE_2","ground","MOON_STONE","NUGGET",5,"all"},
+ {101,"ROUTE_4","ground","TM04","TM04",1,"all"},
+ {102,"ROUTE_9","ground","TM30","TM30",1,"all"},
+ {103,"ROUTE_12","ground","IRON","NUGGET",5,"all"},
+ {104,"ROUTE_12","ground","TM16","TM16",1,"all"},
+ {105,"ROUTE_15","ground","TM20","TM20",1,"all"},
+ {106,"ROUTE_24","ground","TM45","TM45",1,"all"},
+ {107,"ROUTE_25","ground","TM19","TM19",1,"all"},
+ {108,"SS_ANNE_1F_ROOMS","ground","TM08","TM08",1,"all"},
+ {109,"SS_ANNE_2F_ROOMS","ground","MAX_ETHER","MAX_ELIXER",6,"all"},
+ {110,"SS_ANNE_2F_ROOMS","ground","RARE_CANDY","RARE_CANDY",5,"all"},
+ {111,"SS_ANNE_B1F_ROOMS","ground","ETHER","FULL_RESTORE",6,"all"},
+ {112,"SS_ANNE_B1F_ROOMS","ground","MAX_POTION","MAX_REVIVE",6,"all"},
+ {113,"SS_ANNE_B1F_ROOMS","ground","TM44","TM44",1,"all"},
+ {114,"SAFARI_ZONE_CENTER","ground","NUGGET","NUGGET",5,"all"},
+ {115,"SAFARI_ZONE_EAST","ground","CARBOS","CARBOS",6,"all"},
+ {116,"SAFARI_ZONE_EAST","ground","FULL_RESTORE","FULL_RESTORE",6,"all"},
+ {117,"SAFARI_ZONE_EAST","ground","MAX_POTION","MAX_POTION",6,"all"},
+ {118,"SAFARI_ZONE_EAST","ground","TM37","TM37",1,"all"},
+ {119,"SAFARI_ZONE_NORTH","ground","PROTEIN","PROTEIN",6,"all"},
+ {120,"SAFARI_ZONE_NORTH","ground","TM40","TM40",1,"all"},
+ {121,"SAFARI_ZONE_WEST","ground","GOLD_TEETH","GOLD_TEETH",1,"all"},
+ {122,"SAFARI_ZONE_WEST","ground","MAX_POTION","MAX_POTION",6,"all"},
+ {123,"SAFARI_ZONE_WEST","ground","MAX_REVIVE","MAX_REVIVE",6,"all"},
+ {124,"SAFARI_ZONE_WEST","ground","TM32","TM32",1,"all"},
+ {125,"SILPH_CO_3F","ground","HYPER_POTION","MAX_POTION",6,"all"},
+ {126,"SILPH_CO_4F","ground","ESCAPE_ROPE","RARE_CANDY",5,"all"},
+ {127,"SILPH_CO_4F","ground","FULL_HEAL","FULL_HEAL",6,"all"},
+ {128,"SILPH_CO_4F","ground","MAX_REVIVE","MAX_REVIVE",6,"all"},
+ {129,"SILPH_CO_5F","ground","CARD_KEY","CARD_KEY",1,"all"},
+ {130,"SILPH_CO_5F","ground","PROTEIN","PROTEIN",6,"all"},
+ {131,"SILPH_CO_5F","ground","TM09","TM09",1,"all"},
+ {132,"SILPH_CO_6F","ground","HP_UP","HP_UP",12,"all"},
+ {133,"SILPH_CO_6F","ground","X_ACCURACY","NUGGET",5,"all"},
+ {134,"SILPH_CO_7F","ground","CALCIUM","CALCIUM",6,"all"},
+ {135,"SILPH_CO_7F","ground","TM03","TM03",1,"all"},
+ {136,"SILPH_CO_10F","ground","CARBOS","CARBOS",6,"all"},
+ {137,"SILPH_CO_10F","ground","RARE_CANDY","RARE_CANDY",5,"all"},
+ {138,"SILPH_CO_10F","ground","TM26","TM26",1,"all"},
+ {139,"VICTORY_ROAD_1F","ground","RARE_CANDY","RARE_CANDY",5,"all"},
+ {140,"VICTORY_ROAD_1F","ground","TM43","TM43",1,"all"},
+ {141,"VICTORY_ROAD_2F","ground","FULL_HEAL","FULL_HEAL",6,"all"},
+ {142,"VICTORY_ROAD_2F","ground","GUARD_SPEC","NUGGET",5,"all"},
+ {143,"VICTORY_ROAD_2F","ground","TM05","TM05",1,"all"},
+ {144,"VICTORY_ROAD_2F","ground","TM17","TM17",1,"all"},
+ {145,"VICTORY_ROAD_3F","ground","MAX_REVIVE","MAX_REVIVE",6,"all"},
+ {146,"VICTORY_ROAD_3F","ground","TM47","TM47",1,"all"},
+ {147,"VIRIDIAN_FOREST","ground","POKE_BALL","GREAT_BALL",10,"all"},
+ {148,"VIRIDIAN_FOREST","ground","POTION","SUPER_POTION",6,"all"},
+ {149,"VIRIDIAN_GYM","ground","REVIVE","MAX_ELIXIR",6,"all"},
+ {150,"WARDENS_HOUSE","ground","RARE_CANDY","RARE_CANDY",5,"all"},
+ {151,"CELADON_CITY","hidden","PP_UP","NUGGET",10,"all"},
+ {153,"CERULEAN_CITY","hidden","RARE_CANDY","RARE_CANDY",10,"all"},
+ {154,"COPYCATS_HOUSE_2F","hidden","NUGGET","NUGGET",10,"all"},
+ {155,"MT_MOON_B2F","hidden","ETHER","MAX_ELIXER",12,"all"},
+ {156,"MT_MOON_B2F","hidden","MOON_STONE","ULTRA_BALL",10,"all"},
+ {157,"POKEMON_MANSION_1F","hidden","MOON_STONE","NUGGET",10,"all"},
+ {158,"POKEMON_MANSION_3F","hidden","MAX_REVIVE","MAX_REVIVE",12,"all"},
+ {159,"POKEMON_MANSION_B1F","hidden","RARE_CANDY","RARE_CANDY",10,"all"},
+ {160,"POKEMON_TOWER_5F","hidden","ELIXER","MAX_ELIXER",12,"all"},
+ {161,"POWER_PLANT","hidden","MAX_ELIXER","MAX_ELIXER",12,"all"},
+ {162,"POWER_PLANT","hidden","PP_UP","NUGGET",10,"all"},
+ {163,"ROCKET_HIDEOUT_B1F","hidden","PP_UP","MAX_ELIXER",12,"all"},
+ {164,"ROCKET_HIDEOUT_B3F","hidden","NUGGET","NUGGET",10,"all"},
+ {165,"ROCKET_HIDEOUT_B4F","hidden","SUPER_POTION","FULL_RESTORE",12,"all"},
+ {166,"ROUTE_4","hidden","GREAT_BALL","ULTRA_BALL",10,"all"},
+ {167,"ROUTE_9","hidden","ETHER","MAX_ELIXER",12,"all"},
+ {168,"ROUTE_10","hidden","MAX_ETHER","MAX_ELIXER",12,"all"},
+ {169,"ROUTE_10","hidden","SUPER_POTION","MAX_POTION",12,"all"},
+ {170,"ROUTE_11","hidden","ESCAPE_ROPE","RARE_CANDY",10,"all"},
+ {171,"ROUTE_12","hidden","HYPER_POTION","FULL_RESTORE",12,"all"},
+ {172,"ROUTE_13","hidden","CALCIUM","CALCIUM",12,"all"},
+ {173,"ROUTE_13","hidden","PP_UP","PP_UP",12,"all"},
+ {174,"ROUTE_17","hidden","FULL_RESTORE","FULL_RESTORE",12,"all"},
+ {175,"ROUTE_17","hidden","MAX_ELIXER","MAX_ELIXER",12,"all"},
+ {176,"ROUTE_17","hidden","MAX_REVIVE","MAX_REVIVE",12,"all"},
+ {177,"ROUTE_17","hidden","PP_UP","PP_UP",12,"all"},
+ {178,"ROUTE_17","hidden","RARE_CANDY","RARE_CANDY",10,"all"},
+ {179,"ROUTE_23","hidden","FULL_RESTORE","FULL_RESTORE",12,"all"},
+ {180,"ROUTE_23","hidden","MAX_ETHER","MAX_ELIXER",12,"all"},
+ {181,"ROUTE_23","hidden","ULTRA_BALL","ULTRA_BALL",12,"all"},
+ {182,"ROUTE_25","hidden","ELIXER","MAX_ELIXER",12,"all"},
+ {183,"ROUTE_25","hidden","ETHER","MAX_ELIXER",12,"all"},
+ {184,"SS_ANNE_B1F_ROOMS","hidden","HYPER_POTION","MAX_POTION",12,"all"},
+ {185,"SS_ANNE_KITCHEN","hidden","GREAT_BALL","ULTRA_BALL",10,"all"},
+ {186,"SAFARI_ZONE_GATE","hidden","NUGGET","NUGGET",10,"all"},
+ {187,"SAFARI_ZONE_WEST","hidden","REVIVE","MAX_REVIVE",12,"all"},
+ {188,"SEAFOAM_ISLANDS_B2F","hidden","NUGGET","NUGGET",10,"all"},
+ {189,"SEAFOAM_ISLANDS_B3F","hidden","MAX_ELIXER","MAX_ELIXER",12,"all"},
+ {190,"SEAFOAM_ISLANDS_B4F","hidden","ULTRA_BALL","ULTRA_BALL",10,"all"},
+ {191,"SILPH_CO_5F","hidden","ELIXER","MAX_ELIXER",12,"all"},
+ {192,"SILPH_CO_9F","hidden","MAX_POTION","MAX_POTION",12,"all"},
+ {193,"UNDERGROUND_PATH_NORTH_SOUTH","hidden","FULL_RESTORE","FULL_RESTORE",12,"all"},
+ {194,"UNDERGROUND_PATH_NORTH_SOUTH","hidden","X_SPECIAL","MAX_REVIVE",12,"all"},
+ {195,"UNDERGROUND_PATH_WEST_EAST","hidden","ELIXER","MAX_ELIXER",12,"all"},
+ {196,"UNDERGROUND_PATH_WEST_EAST","hidden","NUGGET","NUGGET",10,"all"},
+ {197,"UNUSED_MAP_6F","hidden","MAX_ELIXER","MAX_ELIXER",12,"all"},
+ {198,"VERMILION_CITY","hidden","MAX_ETHER","MAX_ELIXER",12,"all"},
+ {199,"VICTORY_ROAD_2F","hidden","FULL_RESTORE","FULL_RESTORE",12,"all"},
+ {200,"VICTORY_ROAD_2F","hidden","ULTRA_BALL","SAFARI_BALL",10,"all"},
+ {201,"VIRIDIAN_CITY","hidden","POTION","MAX_POTION",12,"all"},
+ {202,"VIRIDIAN_FOREST","hidden","ANTIDOTE","FULL_HEAL",12,"all"},
+ {203,"VIRIDIAN_FOREST","hidden","POTION","REVIVE",12,"all"},
+ {204,"CERULEAN_CAVE_1F","ground","FULL_RESTORE","FULL_RESTORE",12,"rb"},
+ {205,"CERULEAN_CAVE_1F","ground","NUGGET","NUGGET",10,"rb"},
+ {206,"CERULEAN_CAVE_1F","hidden","RARE_CANDY","RARE_CANDY",10,"rb"},
+ {207,"CERULEAN_CAVE_2F","ground","PP_UP","PP_UP",24,"rb"},
+ {208,"CERULEAN_CAVE_B1F","hidden","ULTRA_BALL","SAFARI_BALL",20,"rb"},
+ {209,"VIRIDIAN_FOREST","ground","ANTIDOTE","FULL_HEAL",12,"rb"},
+ {210,"CERULEAN_CAVE_1F","ground","MAX_REVIVE","MAX_REVIVE",12,"yellow"},
+ {211,"CERULEAN_CAVE_1F","ground","RARE_CANDY","RARE_CANDY",10,"yellow"},
+ {212,"CERULEAN_CAVE_1F","ground","ULTRA_BALL","SAFARI_BALL",20,"yellow"},
+ {213,"CERULEAN_CAVE_1F","hidden","PP_UP","PP_UP",24,"yellow"},
+ {214,"CERULEAN_CAVE_2F","ground","MAX_REVIVE","MAX_REVIVE",12,"yellow"},
+ {215,"CERULEAN_CAVE_2F","ground","RARE_CANDY","RARE_CANDY",10,"yellow"},
+ {216,"CERULEAN_CAVE_2F","hidden","PP_UP","PP_UP",12,"yellow"},
+ {217,"CERULEAN_CAVE_B1F","ground","MAX_ELIXER","MAX_ELIXER",12,"yellow"},
+ {218,"CERULEAN_CAVE_B1F","ground","ULTRA_BALL","SAFARI_BALL",20,"yellow"},
+ {219,"CERULEAN_CAVE_B1F","hidden","PP_UP","HP_UP",24,"yellow"},
+ {220,"VIRIDIAN_FOREST","ground","POTION","FULL_RESTORE",1,"yellow"},
+}
+
+-- Runtime-only CP reward adapters; no native map data, text or asset is shipped.
+local CP_VIOLA_REWARDS={
+ {51,"CERULEAN_CAVE_1F","ground","MAX_ELIXER","MAX_ELIXER",2,"all"},
+ {52,"CERULEAN_CAVE_2F","ground","FULL_RESTORE","FULL_RESTORE",3,"all"},
+ {53,"CERULEAN_CAVE_2F","ground","ULTRA_BALL","BOTTLE_CAP",1,"all"},
+ {54,"CERULEAN_CAVE_B1F","ground","MAX_REVIVE","MAX_REVIVE",2,"all"},
+ {55,"CERULEAN_CAVE_B1F","ground","ULTRA_BALL","SAFARI_BALL",5,"all"},
+ {56,"MT_MOON_1F","ground","ESCAPE_ROPE","ANTIDOTE",2,"all"},
+ {57,"MT_MOON_1F","ground","MOON_STONE","MOON_STONE",1,"all"},
+ {58,"MT_MOON_1F","ground","POTION","POTION",2,"all"},
+ {59,"MT_MOON_1F","ground","POTION","SUPER_POTION",1,"all"},
+ {60,"MT_MOON_1F","ground","RARE_CANDY","RARE_CANDY",1,"all"},
+ {61,"MT_MOON_1F","ground","TM12","TM12",1,"all"},
+ {62,"MT_MOON_B2F","ground","HP_UP","HP_UP",1,"all"},
+ {63,"MT_MOON_B2F","ground","TM01","TM01",1,"all"},
+ {64,"POKEMON_MANSION_1F","ground","CARBOS","CARBOS",2,"all"},
+ {65,"POKEMON_MANSION_1F","ground","ESCAPE_ROPE","ELIXER",2,"all"},
+ {66,"POKEMON_MANSION_2F","ground","CALCIUM","CALCIUM",2,"all"},
+ {67,"POKEMON_MANSION_3F","ground","IRON","IRON",2,"all"},
+ {68,"POKEMON_MANSION_3F","ground","MAX_POTION","MAX_POTION",3,"all"},
+ {69,"POKEMON_MANSION_B1F","ground","FULL_RESTORE","FULL_RESTORE",2,"all"},
+ {70,"POKEMON_MANSION_B1F","ground","RARE_CANDY","RARE_CANDY",2,"all"},
+ {71,"POKEMON_MANSION_B1F","ground","SECRET_KEY","SECRET_KEY",1,"all"},
+ {72,"POKEMON_MANSION_B1F","ground","TM14","TM14",1,"all"},
+ {73,"POKEMON_MANSION_B1F","ground","TM22","TM22",1,"all"},
+ {74,"POKEMON_TOWER_3F","ground","ESCAPE_ROPE","AWAKENING",3,"all"},
+ {75,"POKEMON_TOWER_4F","ground","AWAKENING","AWAKENING",2,"all"},
+ {76,"POKEMON_TOWER_4F","ground","ELIXER","ELIXER",1,"all"},
+ {77,"POKEMON_TOWER_4F","ground","HP_UP","HP_UP",1,"all"},
+ {78,"POKEMON_TOWER_5F","ground","NUGGET","NUGGET",1,"all"},
+ {79,"POKEMON_TOWER_6F","ground","RARE_CANDY","RARE_CANDY",1,"all"},
+ {80,"POKEMON_TOWER_6F","ground","X_ACCURACY","BOTTLE_CAP",1,"all"},
+ {81,"POWER_PLANT","ground","CARBOS","CARBOS",2,"all"},
+ {82,"POWER_PLANT","ground","HP_UP","BOTTLE_CAP",1,"all"},
+ {83,"POWER_PLANT","ground","RARE_CANDY","RARE_CANDY",2,"all"},
+ {84,"POWER_PLANT","ground","TM25","TM25",1,"all"},
+ {85,"POWER_PLANT","ground","TM33","TM33",1,"all"},
+ {86,"ROCKET_HIDEOUT_B1F","ground","ESCAPE_ROPE","FULL_HEAL",2,"all"},
+ {87,"ROCKET_HIDEOUT_B1F","ground","HYPER_POTION","HYPER_POTION",2,"all"},
+ {88,"ROCKET_HIDEOUT_B2F","ground","MOON_STONE","MOON_STONE",1,"all"},
+ {89,"ROCKET_HIDEOUT_B2F","ground","NUGGET","NUGGET",1,"all"},
+ {90,"ROCKET_HIDEOUT_B2F","ground","SUPER_POTION","SUPER_POTION",2,"all"},
+ {91,"ROCKET_HIDEOUT_B2F","ground","TM07","TM07",1,"all"},
+ {92,"ROCKET_HIDEOUT_B3F","ground","RARE_CANDY","RARE_CANDY",1,"all"},
+ {93,"ROCKET_HIDEOUT_B3F","ground","TM10","TM10",1,"all"},
+ {94,"ROCKET_HIDEOUT_B4F","ground","HP_UP","HP_UP",1,"all"},
+ {95,"ROCKET_HIDEOUT_B4F","ground","IRON","IRON",1,"all"},
+ {96,"ROCKET_HIDEOUT_B4F","ground","LIFT_KEY","LIFT_KEY",1,"all"},
+ {97,"ROCKET_HIDEOUT_B4F","ground","SILPH_SCOPE","SILPH_SCOPE",1,"all"},
+ {98,"ROCKET_HIDEOUT_B4F","ground","TM02","TM02",1,"all"},
+ {99,"ROUTE_2","ground","HP_UP","HP_UP",1,"all"},
+ {100,"ROUTE_2","ground","MOON_STONE","MOON_STONE",1,"all"},
+ {101,"ROUTE_4","ground","TM04","TM04",1,"all"},
+ {102,"ROUTE_9","ground","TM30","TM30",1,"all"},
+ {103,"ROUTE_12","ground","IRON","IRON",1,"all"},
+ {104,"ROUTE_12","ground","TM16","TM16",1,"all"},
+ {105,"ROUTE_15","ground","TM20","TM20",1,"all"},
+ {106,"ROUTE_24","ground","TM45","TM45",1,"all"},
+ {107,"ROUTE_25","ground","TM19","TM19",1,"all"},
+ {108,"SS_ANNE_1F_ROOMS","ground","TM08","TM08",1,"all"},
+ {109,"SS_ANNE_2F_ROOMS","ground","MAX_ETHER","MAX_ETHER",1,"all"},
+ {110,"SS_ANNE_2F_ROOMS","ground","RARE_CANDY","RARE_CANDY",1,"all"},
+ {111,"SS_ANNE_B1F_ROOMS","ground","ETHER","ETHER",2,"all"},
+ {112,"SS_ANNE_B1F_ROOMS","ground","MAX_POTION","HYPER_POTION",2,"all"},
+ {113,"SS_ANNE_B1F_ROOMS","ground","TM44","TM44",1,"all"},
+ {114,"SAFARI_ZONE_CENTER","ground","NUGGET","NUGGET",1,"all"},
+ {115,"SAFARI_ZONE_EAST","ground","CARBOS","CARBOS",1,"all"},
+ {116,"SAFARI_ZONE_EAST","ground","FULL_RESTORE","FULL_RESTORE",1,"all"},
+ {117,"SAFARI_ZONE_EAST","ground","MAX_POTION","HYPER_POTION",2,"all"},
+ {118,"SAFARI_ZONE_EAST","ground","TM37","TM37",1,"all"},
+ {119,"SAFARI_ZONE_NORTH","ground","PROTEIN","PROTEIN",1,"all"},
+ {120,"SAFARI_ZONE_NORTH","ground","TM40","TM40",1,"all"},
+ {121,"SAFARI_ZONE_WEST","ground","GOLD_TEETH","GOLD_TEETH",1,"all"},
+ {122,"SAFARI_ZONE_WEST","ground","MAX_POTION","MAX_POTION",1,"all"},
+ {123,"SAFARI_ZONE_WEST","ground","MAX_REVIVE","MAX_REVIVE",1,"all"},
+ {124,"SAFARI_ZONE_WEST","ground","TM32","TM32",1,"all"},
+ {125,"SILPH_CO_3F","ground","HYPER_POTION","HYPER_POTION",3,"all"},
+ {126,"SILPH_CO_4F","ground","ESCAPE_ROPE","FULL_HEAL",2,"all"},
+ {127,"SILPH_CO_4F","ground","FULL_HEAL","FULL_HEAL",2,"all"},
+ {128,"SILPH_CO_4F","ground","MAX_REVIVE","MAX_REVIVE",1,"all"},
+ {129,"SILPH_CO_5F","ground","CARD_KEY","CARD_KEY",1,"all"},
+ {130,"SILPH_CO_5F","ground","PROTEIN","PROTEIN",2,"all"},
+ {131,"SILPH_CO_5F","ground","TM09","TM09",1,"all"},
+ {132,"SILPH_CO_6F","ground","HP_UP","HP_UP",2,"all"},
+ {133,"SILPH_CO_6F","ground","X_ACCURACY","BOTTLE_CAP",1,"all"},
+ {134,"SILPH_CO_7F","ground","CALCIUM","CALCIUM",2,"all"},
+ {135,"SILPH_CO_7F","ground","TM03","TM03",1,"all"},
+ {136,"SILPH_CO_10F","ground","CARBOS","CARBOS",2,"all"},
+ {137,"SILPH_CO_10F","ground","RARE_CANDY","RARE_CANDY",2,"all"},
+ {138,"SILPH_CO_10F","ground","TM26","TM26",1,"all"},
+ {139,"VICTORY_ROAD_1F","ground","RARE_CANDY","RARE_CANDY",2,"all"},
+ {140,"VICTORY_ROAD_1F","ground","TM43","TM43",1,"all"},
+ {141,"VICTORY_ROAD_2F","ground","FULL_HEAL","FULL_HEAL",3,"all"},
+ {142,"VICTORY_ROAD_2F","ground","GUARD_SPEC","FULL_RESTORE",2,"all"},
+ {143,"VICTORY_ROAD_2F","ground","TM05","TM05",1,"all"},
+ {144,"VICTORY_ROAD_2F","ground","TM17","TM17",1,"all"},
+ {145,"VICTORY_ROAD_3F","ground","MAX_REVIVE","MAX_REVIVE",2,"all"},
+ {146,"VICTORY_ROAD_3F","ground","TM47","TM47",1,"all"},
+ {147,"VIRIDIAN_FOREST","ground","POKE_BALL","POKE_BALL",3,"all"},
+ {148,"VIRIDIAN_FOREST","ground","POTION","POTION",2,"all"},
+ {149,"VIRIDIAN_GYM","ground","REVIVE","REVIVE",2,"all"},
+ {150,"WARDENS_HOUSE","ground","RARE_CANDY","RARE_CANDY",1,"all"},
+ {151,"CELADON_CITY","hidden","PP_UP","PP_UP",1,"all"},
+ {153,"CERULEAN_CITY","hidden","RARE_CANDY","RARE_CANDY",1,"all"},
+ {154,"COPYCATS_HOUSE_2F","hidden","NUGGET","NUGGET",1,"all"},
+ {155,"MT_MOON_B2F","hidden","ETHER","ETHER",2,"all"},
+ {156,"MT_MOON_B2F","hidden","MOON_STONE","MOON_STONE",1,"all"},
+ {157,"POKEMON_MANSION_1F","hidden","MOON_STONE","MOON_STONE",1,"all"},
+ {158,"POKEMON_MANSION_3F","hidden","MAX_REVIVE","MAX_REVIVE",2,"all"},
+ {159,"POKEMON_MANSION_B1F","hidden","RARE_CANDY","RARE_CANDY",2,"all"},
+ {160,"POKEMON_TOWER_5F","hidden","ELIXER","ELIXER",2,"all"},
+ {161,"POWER_PLANT","hidden","MAX_ELIXER","MAX_ELIXER",2,"all"},
+ {162,"POWER_PLANT","hidden","PP_UP","PP_UP",1,"all"},
+ {163,"ROCKET_HIDEOUT_B1F","hidden","PP_UP","PP_UP",1,"all"},
+ {164,"ROCKET_HIDEOUT_B3F","hidden","NUGGET","NUGGET",1,"all"},
+ {165,"ROCKET_HIDEOUT_B4F","hidden","SUPER_POTION","HYPER_POTION",2,"all"},
+ {166,"ROUTE_4","hidden","GREAT_BALL","GREAT_BALL",2,"all"},
+ {167,"ROUTE_9","hidden","ETHER","ETHER",2,"all"},
+ {168,"ROUTE_10","hidden","MAX_ETHER","MAX_ETHER",1,"all"},
+ {169,"ROUTE_10","hidden","SUPER_POTION","SUPER_POTION",2,"all"},
+ {170,"ROUTE_11","hidden","ESCAPE_ROPE","GREAT_BALL",3,"all"},
+ {171,"ROUTE_12","hidden","HYPER_POTION","HYPER_POTION",2,"all"},
+ {172,"ROUTE_13","hidden","CALCIUM","CALCIUM",1,"all"},
+ {173,"ROUTE_13","hidden","PP_UP","PP_UP",1,"all"},
+ {174,"ROUTE_17","hidden","FULL_RESTORE","FULL_RESTORE",2,"all"},
+ {175,"ROUTE_17","hidden","MAX_ELIXER","MAX_ELIXER",1,"all"},
+ {176,"ROUTE_17","hidden","MAX_REVIVE","MAX_REVIVE",1,"all"},
+ {177,"ROUTE_17","hidden","PP_UP","PP_UP",1,"all"},
+ {178,"ROUTE_17","hidden","RARE_CANDY","RARE_CANDY",1,"all"},
+ {179,"ROUTE_23","hidden","FULL_RESTORE","FULL_RESTORE",3,"all"},
+ {180,"ROUTE_23","hidden","MAX_ETHER","MAX_ETHER",2,"all"},
+ {181,"ROUTE_23","hidden","ULTRA_BALL","ULTRA_BALL",3,"all"},
+ {182,"ROUTE_25","hidden","ELIXER","ELIXER",1,"all"},
+ {183,"ROUTE_25","hidden","ETHER","ETHER",2,"all"},
+ {184,"SS_ANNE_B1F_ROOMS","hidden","HYPER_POTION","HYPER_POTION",1,"all"},
+ {185,"SS_ANNE_KITCHEN","hidden","GREAT_BALL","GREAT_BALL",3,"all"},
+ {186,"SAFARI_ZONE_GATE","hidden","NUGGET","NUGGET",1,"all"},
+ {187,"SAFARI_ZONE_WEST","hidden","REVIVE","REVIVE",2,"all"},
+ {188,"SEAFOAM_ISLANDS_B2F","hidden","NUGGET","NUGGET",1,"all"},
+ {189,"SEAFOAM_ISLANDS_B3F","hidden","MAX_ELIXER","MAX_ELIXER",1,"all"},
+ {190,"SEAFOAM_ISLANDS_B4F","hidden","ULTRA_BALL","ULTRA_BALL",3,"all"},
+ {191,"SILPH_CO_5F","hidden","ELIXER","ELIXER",2,"all"},
+ {192,"SILPH_CO_9F","hidden","MAX_POTION","MAX_POTION",2,"all"},
+ {193,"UNDERGROUND_PATH_NORTH_SOUTH","hidden","FULL_RESTORE","FULL_RESTORE",1,"all"},
+ {194,"UNDERGROUND_PATH_NORTH_SOUTH","hidden","X_SPECIAL","X_SPECIAL",1,"all"},
+ {195,"UNDERGROUND_PATH_WEST_EAST","hidden","ELIXER","ELIXER",2,"all"},
+ {196,"UNDERGROUND_PATH_WEST_EAST","hidden","NUGGET","NUGGET",1,"all"},
+ {197,"UNUSED_MAP_6F","hidden","MAX_ELIXER","MAX_ELIXER",1,"all"},
+ {198,"VERMILION_CITY","hidden","MAX_ETHER","MAX_ETHER",1,"all"},
+ {199,"VICTORY_ROAD_2F","hidden","FULL_RESTORE","FULL_RESTORE",2,"all"},
+ {200,"VICTORY_ROAD_2F","hidden","ULTRA_BALL","ULTRA_BALL",3,"all"},
+ {201,"VIRIDIAN_CITY","hidden","POTION","POTION",2,"all"},
+ {202,"VIRIDIAN_FOREST","hidden","ANTIDOTE","ANTIDOTE",2,"all"},
+ {203,"VIRIDIAN_FOREST","hidden","POTION","POTION",2,"all"},
+ {204,"CERULEAN_CAVE_1F","ground","FULL_RESTORE","FULL_RESTORE",3,"rb"},
+ {205,"CERULEAN_CAVE_1F","ground","NUGGET","NUGGET",2,"rb"},
+ {206,"CERULEAN_CAVE_1F","hidden","RARE_CANDY","RARE_CANDY",2,"rb"},
+ {207,"CERULEAN_CAVE_2F","ground","PP_UP","PP_UP",2,"rb"},
+ {208,"CERULEAN_CAVE_B1F","hidden","ULTRA_BALL","GOLD_BOTTLE_CAP",1,"rb"},
+ {209,"VIRIDIAN_FOREST","ground","ANTIDOTE","ANTIDOTE",2,"rb"},
+ {210,"CERULEAN_CAVE_1F","ground","MAX_REVIVE","MAX_REVIVE",2,"yellow"},
+ {211,"CERULEAN_CAVE_1F","ground","RARE_CANDY","RARE_CANDY",2,"yellow"},
+ {212,"CERULEAN_CAVE_1F","ground","ULTRA_BALL","SAFARI_BALL",5,"yellow"},
+ {213,"CERULEAN_CAVE_1F","hidden","PP_UP","PP_UP",2,"yellow"},
+ {214,"CERULEAN_CAVE_2F","ground","MAX_REVIVE","MAX_REVIVE",2,"yellow"},
+ {215,"CERULEAN_CAVE_2F","ground","RARE_CANDY","RARE_CANDY",2,"yellow"},
+ {216,"CERULEAN_CAVE_2F","hidden","PP_UP","PP_UP",1,"yellow"},
+ {217,"CERULEAN_CAVE_B1F","ground","MAX_ELIXER","MAX_ELIXER",2,"yellow"},
+ {218,"CERULEAN_CAVE_B1F","ground","ULTRA_BALL","SAFARI_BALL",5,"yellow"},
+ {219,"CERULEAN_CAVE_B1F","hidden","PP_UP","GOLD_BOTTLE_CAP",1,"yellow"},
+ {220,"VIRIDIAN_FOREST","ground","POTION","POTION",2,"yellow"},
+}
+
+local function cpNorm(s)
+ return tostring(s or ""):upper():gsub("[^A-Z0-9]","")
+end
+local cpAliases={
+ CERULEAN_CAVE_1F={"UNKNOWN_DUNGEON_1F"},CERULEAN_CAVE_2F={"UNKNOWN_DUNGEON_2F"},CERULEAN_CAVE_B1F={"UNKNOWN_DUNGEON_B1F"},
+ POKEMON_MANSION_1F={"CINNABAR_MANSION_1F"},POKEMON_MANSION_2F={"CINNABAR_MANSION_2F"},
+ POKEMON_MANSION_3F={"CINNABAR_MANSION_3F"},POKEMON_MANSION_B1F={"CINNABAR_MANSION_B1F"},
+ UNDERGROUND_PATH_NORTH_SOUTH={"UNDERGROUND_PATH_NS","UNDERGROUND_PATH_N_S"},
+ UNDERGROUND_PATH_WEST_EAST={"UNDERGROUND_PATH_WE","UNDERGROUND_PATH_W_E"},
+ SAFARI_ZONE_CENTER={"SAFARI_ZONE_CENTER_AREA"}, SAFARI_ZONE_EAST={"SAFARI_ZONE_EAST_AREA"},
+ SAFARI_ZONE_NORTH={"SAFARI_ZONE_NORTH_AREA"},SAFARI_ZONE_WEST={"SAFARI_ZONE_WEST_AREA"},
+ SS_ANNE_1F_ROOMS={"SS_ANNE_1F_ROOMS"},SS_ANNE_2F_ROOMS={"SS_ANNE_2F_ROOMS"},SS_ANNE_B1F_ROOMS={"SS_ANNE_B1F_ROOMS"},
+ UNUSED_MAP_6F={"UNUSED_MAP_6F"},WARDENS_HOUSE={"WARDEN_HOUSE"},
+}
+local function cpMap(data,name)
+ local candidates={}
+ local names={[cpNorm(name)]=true}
+ for _,a in ipairs(cpAliases[name] or {}) do names[cpNorm(a)]=true end
+ for id,d in pairs(data.maps or {}) do
+  if type(id)=="string" and type(d)=="table" and (names[cpNorm(id)] or names[cpNorm(d.label)] or names[cpNorm(d.id)]) then candidates[#candidates+1]=id end
+ end
+ if #candidates==1 then return candidates[1] end
+end
+local function cpItem(data,id)
+ if data.items[id] then return id end
+ local normalized=cpNorm(id):gsub("ELIXER","ELIXIR")
+ local match
+ for k,v in pairs(data.items or {}) do
+  if cpNorm(k):gsub("ELIXER","ELIXIR")==normalized or cpNorm(v.name):gsub("ELIXER","ELIXIR")==normalized then
+   if match and match~=k then return nil end
+   match=k
+  end
+ end
+ return match
+end
+local function cpIsUnique(g,id)
+ if type(id)~="string" or id=="OLD_AMBER" or id=="DOME_FOSSIL" or id=="HELIX_FOSSIL" or id:find("BADGE",1,true) then return false end
+ local d=g and g.data and g.data.items and g.data.items[id]
+ if not d then return false end
+ return KEY_ITEMS[id] or d.keyItem==true or d.machine~=nil or id:match("^TM_")~=nil or id:match("^HM_")~=nil or (d.tossable==false and (d.stackable==false or d.maxStack==1) and (d.sellable==false or tonumber(d.price or 0)==0))
+end
+local function cpPCCount(s,id)
+ local n=s and s.pcItems and s.pcItems[id]
+ return n==true and 1 or tonumber(n) or 0
+end
+local function cpOwned(s,id) return count(s,id)>0 or cpPCCount(s,id)>0 end
+local function cpTopKind(g)
+ local t=g and g.stack and g.stack.top and g.stack:top()
+ return t and t.kind
+end
+local function cpLog(mod,fmt,...)
+ if mod.log and mod.log.warn then mod.log:warn(fmt,...) end
+end
+local function cpVersion(g)
+ local v=g.save and g.save.version
+ if not v then local V=safeRequire("src.core.GameVersion");if V and V.get then v=V.get() end end
+ return type(v)=="string" and v:lower() or "red"
+end
+local function cpPlanRewards(g,mod,enabled)
+ local plan={ground={},hidden={},coins={},applied={},skipped={},rewrites={}}
+ local data=g.data
+ local ver=cpVersion(g)
+ if not (ver=="red" or ver=="blue" or ver=="yellow" or ver=="green") then return plan end
+ local function skip(r,reason)
+  plan.skipped[r[1]]=reason
+ end
+ if enabled("custom_rewards") then
+  local groups={}
+  for _,r in ipairs(CP_REWARDS) do
+   if r[7]=="all" or (r[7]=="yellow" and ver=="yellow") or (r[7]=="rb" and ver~="yellow") then
+    local key=r[2]..":"..r[3]..":"..r[4]
+    groups[key]=groups[key] or {};groups[key][#groups[key]+1]=r
+   end
+  end
+  for _,rows in pairs(groups) do
+   local first=rows[1];local changed=false
+   for _,r in ipairs(rows) do if r[4]~=r[5] or r[6]~=1 then changed=true end end
+   if changed then
+    local map=cpMap(data,first[2]);local old=cpItem(data,first[4]);local matches={}
+    -- Never enable an unused map or fabricate a point that isn't on the installed edition.
+    if map and old and first[2]~="UNUSED_MAP_6F" then
+     local list=first[3]=="ground" and data.maps[map].objects or data.field and data.field.hiddenItems and data.field.hiddenItems[map]
+     for i,o in ipairs(list or {}) do
+      if o.item==old and not o.pokemon then
+       local key
+       if first[3]=="ground" then key=map.."_obj_"..tostring(o.index or i)
+       elseif type(o.x)=="number" and type(o.y)=="number" then key=map.."_"..o.x.."_"..o.y end
+       if key then matches[#matches+1]={o=o,key=key,index=tonumber(o.index) or i} end
+      end
+     end
+    end
+    table.sort(matches,function(a,b)return a.index<b.index end)
+    table.sort(rows,function(a,b)return a[1]<b[1] end)
+    -- Cardinality check prevents matching the wrong pickup if a release has different data.
+    if #matches~=#rows then
+     for _,r in ipairs(rows) do if r[4]~=r[5] or r[6]~=1 then skip(r,"map/item/count mismatch or inaccessible") end end
+    else
+     for i,r in ipairs(rows) do
+      local m=matches[i];local new=cpItem(data,r[5])
+      if not new then skip(r,"new item unavailable")
+      elseif r[4]~=r[5] or r[6]~=1 then
+       local dst=plan[r[3]]
+       if dst[m.key] then skip(r,"ambiguous point")
+       else
+        local entry={id=new,old=old,qty=r[6],number=r[1],key=m.key,object=m.o}
+        dst[m.key]=entry;plan.applied[r[1]]=true
+        -- Keep the native object index / coordinates and native collected flags.
+        plan.rewrites[#plan.rewrites+1]={object=m.o,old=m.o.item,new=new,qty=r[6]}
+       end
+      end
+     end
+    end
+   end
+  end
+ end
+ for _,r in ipairs(plan.rewrites) do r.object.item=r.new;r.object.cpRewardQty=r.qty end
+ if enabled("custom_corner_coins") then
+  local field=data.field or {}
+  local map=cpMap(data,"GAME_CORNER") or cpMap(data,"CELADON_GAME_CORNER")
+  local rows=map and field.hiddenCoins and field.hiddenCoins[map]
+  local spots,seen,blocked={},{},{}
+  for _,h in ipairs(map and field.slotMachines and field.slotMachines[map] or {}) do blocked[tostring(h.x)..":"..tostring(h.y)]=true end
+  -- Preserve seat interactions and count only native coin coordinates.
+  for _,h in ipairs(rows or {}) do
+   local k=tostring(h.x)..":"..tostring(h.y)
+   if type(h.x)=="number" and type(h.y)=="number" and not seen[k] and not blocked[k] then
+    seen[k]=true;spots[#spots+1]=h
+   end
+  end
+  if #spots>0 then
+   local base,rem=math.floor(cpCornerCoins/#spots),cpCornerCoins%#spots
+   for i,h in ipairs(spots) do
+    local k=map.."_"..h.x.."_"..h.y
+    local qty=base+(i<=rem and 1 or 0)
+    plan.coins[k]={qty=qty,number=152};h.cpRewardQty=qty
+   end
+   plan.applied[152]=true
+  else plan.skipped[152]="no native hidden coin points" end
+ end
+ local ok,missing=0,0
+ for _ in pairs(plan.applied) do ok=ok+1 end
+ for _ in pairs(plan.skipped) do missing=missing+1 end
+ if missing>0 then cpLog(mod,"CP rewards: %d data matches, %d skipped; see bridge.rewardAudit.",ok,missing) end
+ return plan
+end
+local function cpUndoPlan(plan)
+ for _,r in ipairs(plan and plan.rewrites or {}) do r.object.item=r.old;r.object.cpRewardQty=nil end
+end
+local function cpGrant(g,r,flags,unique)
+ local s=g.save
+ if flags[r.key] then return false,"already" end
+ if unique and cpOwned(s,r.id) then flags[r.key]=true;show(g,"ALREADY OWNED.");return true end
+ local Bag=safeRequire("src.inventory.Bag")
+ if not Bag or not Bag.add or not Bag.add(s,r.id,r.qty,g.data) then
+  show(g,"MAKE ROOM IN YOUR BAG.");return false,"full"
+ end
+ flags[r.key]=true
+ local def=g.data.items[r.id]
+ show(g,"FOUND "..tostring(def and def.name or r.id).." x"..r.qty.."!")
+ return true
+end
+
 return function(mod)
+ local raw=mod
+ local profileName
+ mod,profileName=cpProfileAttach(raw,"items",{
+  chansey_healer="on",escape_prevention="off",running_mode="hold",
+  running_speed="1.5",bike_speed="1.5",surf_speed="1",
+  exp_share_boost="off",dark_caves="on"
+ },{dexnavItemsSettingsV1=true})
+ if profileName=="original" then return end
+ cpViola=profileName=="viola"
+ if cpViola then
+  CP_REWARDS=CP_VIOLA_REWARDS;cpCornerCoins=650
+  DOLL_MULT=1.20;BALL_BOOST={POKE_BALL=.05,GREAT_BALL=.10,ULTRA_BALL=.15,SAFARI_BALL=.20,MASTER_BALL=.25}
+  ROD_BOOST={OLD_ROD=.15,GOOD_ROD=.30,SUPER_ROD=.50}
+  REPEL_FACTOR={REPEL=.8,SUPER_REPEL=.5,MAX_REPEL=.25};LEADS=1
+  PRICE_CAP=12000;PRICE_GOLD=75000
+  PRICES={
+   POKE_BALL=200,GREAT_BALL=600,ULTRA_BALL=1200,SAFARI_BALL=2000,MASTER_BALL=100000,
+   POTION=300,SUPER_POTION=750,HYPER_POTION=1500,MAX_POTION=2500,FULL_RESTORE=3500,
+   REVIVE=1500,MAX_REVIVE=4000,ANTIDOTE=150,BURN_HEAL=250,ICE_HEAL=250,AWAKENING=250,PARLYZ_HEAL=200,FULL_HEAL=800,
+   ETHER=1500,MAX_ETHER=3500,ELIXER=4500,MAX_ELIXER=9000,FRESH_WATER=450,SODA_POP=750,LEMONADE=1100,
+   HP_UP=5000,PROTEIN=5000,IRON=5000,CARBOS=5000,CALCIUM=5000,PP_UP=10000,RARE_CANDY=12000,
+   FIRE_STONE=2500,WATER_STONE=2500,THUNDER_STONE=2500,LEAF_STONE=2500,MOON_STONE=5000,
+   X_ATTACK=800,X_DEFEND=800,X_SPEED=800,X_SPECIAL=800,X_ACCURACY=1200,DIRE_HIT=900,GUARD_SPEC=900,
+   REPEL=200,SUPER_REPEL=450,MAX_REPEL=750,ESCAPE_ROPE=0,POKE_DOLL=0,NUGGET=10000
+  }
+  HEAL={POTION=30,SUPER_POTION=65,HYPER_POTION=150,FRESH_WATER=40,SODA_POP=70,LEMONADE=100}
+  SHOPS={
+   ViridianMart={"POKE_BALL","POTION","ANTIDOTE","PARLYZ_HEAL","REPEL"},
+   PewterMart={"POKE_BALL","POTION","ANTIDOTE","PARLYZ_HEAL","AWAKENING","REPEL"},
+   CeruleanMart={"POKE_BALL","GREAT_BALL","POTION","SUPER_POTION","ANTIDOTE","AWAKENING","PARLYZ_HEAL","REPEL"},
+   VermilionMart={"POKE_BALL","GREAT_BALL","SUPER_POTION","REVIVE","ANTIDOTE","BURN_HEAL","AWAKENING","SUPER_REPEL"},
+   LavenderMart={"GREAT_BALL","SUPER_POTION","HYPER_POTION","REVIVE","AWAKENING","FULL_HEAL","SUPER_REPEL"},
+   FuchsiaMart={"GREAT_BALL","ULTRA_BALL","HYPER_POTION","REVIVE","FULL_HEAL","SUPER_REPEL","MAX_REPEL"},
+   SaffronMart={"ULTRA_BALL","HYPER_POTION","MAX_POTION","REVIVE","FULL_HEAL","SUPER_REPEL","MAX_REPEL"},
+   CinnabarMart={"ULTRA_BALL","HYPER_POTION","MAX_POTION","FULL_RESTORE","REVIVE","FULL_HEAL","MAX_REPEL"},
+   IndigoPlateauLobby={"ULTRA_BALL","FULL_RESTORE","MAX_POTION","REVIVE","MAX_REVIVE","FULL_HEAL","MAX_ETHER","MAX_ELIXER","MAX_REPEL","BOTTLE_CAP"}
+  }
+  CELADON.CeladonMart2F.TEXT_CELADONMART2F_CLERK1={"POKE_BALL","GREAT_BALL","SUPER_POTION","HYPER_POTION","REVIVE","FULL_HEAL","SUPER_REPEL"}
+  CELADON.CeladonMart4F.TEXT_CELADONMART4F_CLERK={"FIRE_STONE","WATER_STONE","THUNDER_STONE","LEAF_STONE","LINK_CORD"}
+  CELADON.CeladonMart5F.TEXT_CELADONMART5F_CLERK2={"HP_UP","PROTEIN","IRON","CARBOS","CALCIUM","PP_UP"}
+ end
  local game, lastRepel, pending, lastWild, lastFishing
+ local rewardsOn=true
  local installed=setmetatable({},{__mode="k"})
  local dollBagGuard=setmetatable({},{__mode="k"})
  local dollMigrated=setmetatable({},{__mode="k"})
  local function uniqueDoll(g)
-  local save=g and g.save
-  if not save then return end
-  local Bag=safeRequire("src.inventory.Bag")
-  if not Bag or type(Bag.add)~="function" then return end
+  local s=g and g.save;if not s then return end
+  local Bag=safeRequire("src.inventory.Bag");if not Bag or type(Bag.add)~="function" then return end
   if not dollBagGuard[Bag] then
    dollBagGuard[Bag]=true
-   -- Amount capped per store; native PC transfers add to destination
-   -- before removing from source, so do not reject the cross-store move.
    local originalAdd=Bag.add
-   Bag.add=function(s,id,qty,data,...)
-    if game and game.save==s and type(id)=="string" and not fitsPocket(game,s,id,qty or 1,data,originalAdd) then return false end
-    if game and game.save==s and (id=="POKE_DOLL" or id=="TOWN_MAP") then
-     if count(s,id)>0 or (qty or 1)~=1 then return false end
+   Bag.add=function(save,id,qty,data,...)
+    qty=qty or 1
+    if game and game.save==save then
+     if cpIsUnique(game,id) then
+      if qty~=1 or count(save,id)>0 then return false end
+      if cpPCCount(save,id)>0 and cpTopKind(game)~="pc_item_withdraw" then return false end
+     end
+     local map=game.overworld and game.overworld.map and game.overworld.map.id
+     -- The native bridge recruiter grants asynchronously; its own event flag
+     -- is set only after the one native Bag.add succeeds.
+     if rewardsOn and map=="ROUTE_24" and id=="NUGGET" and qty==1 and not (save.flags and save.flags.EVENT_GOT_NUGGET)
+        and cpTopKind(game)~="pc_item_withdraw" then qty=cpViola and 1 or 5 end
+     if type(id)=="string" and not fitsPocket(game,save,id,qty,data,originalAdd) then return false end
     end
-    return originalAdd(s,id,qty,data,...)
+    return originalAdd(save,id,qty,data,...)
    end
    if type(Bag.pcAdd)=="function" then
-    local originalPcAdd=Bag.pcAdd
-    Bag.pcAdd=function(s,id,qty,...)
-     if game and game.save==s and (id=="POKE_DOLL" or id=="TOWN_MAP") then
-      if (s.pcItems and tonumber(s.pcItems[id]) or 0)>0 or (qty or 1)~=1 then return false end
+    local base=Bag.pcAdd
+    Bag.pcAdd=function(save,id,qty,...)
+     if game and game.save==save and cpIsUnique(game,id) then
+      if (qty or 1)~=1 or cpPCCount(save,id)>0 then return false end
+      if count(save,id)>0 and cpTopKind(game)~="pc_item_deposit" then return false end
      end
-     return originalPcAdd(s,id,qty,...)
+     return base(save,id,qty,...)
     end
    end
   end
-  -- Legacy stacks from Beta 10: retain one in Bag (or one in PC).
-  -- Use native removals to reconcile order/stack metadata; no other item changes.
-  if dollMigrated[save] then return end
-  local held=count(save,"POKE_DOLL")
-  local pc=save.pcItems and tonumber(save.pcItems.POKE_DOLL) or 0
-  if held>1 and type(Bag.remove)=="function" then Bag.remove(save,"POKE_DOLL",held-1,g.data) end
-  local excess=math.max(0,pc-(held>0 and 0 or 1))
-  if excess>0 and type(Bag.pcRemove)=="function" then Bag.pcRemove(save,"POKE_DOLL",excess,g.data) end
-  dollMigrated[save]=true
+  if dollMigrated[s] then return end
+  -- Migration: reconcile only the unique IDs; never remove consumables or fossils.
+  for id in pairs(g.data.items or {}) do
+   if cpIsUnique(g,id) then
+    local held,pc=count(s,id),cpPCCount(s,id)
+    if held>1 and Bag.remove then Bag.remove(s,id,held-1,g.data) end
+    local excess=math.max(0,pc-(held>0 and 0 or 1))
+    if excess>0 and Bag.pcRemove then Bag.pcRemove(s,id,excess,g.data) end
+   end
+  end
+  dollMigrated[s]=true
  end
  local seenBattles=setmetatable({},{__mode="k"})
  local hikerIds={}
  -- Per-edition settings. Runtime changes do not mutate registry prices/items.
  local menuRows={
+  {key="custom_rewards",label="CUSTOM ITEMS / GIFTS (RESTART)",default="on"},
+  {key="custom_corner_coins",label="HIDDEN GAME CORNER COINS (RESTART)",default="on"},
+  {key="custom_prices",label="CUSTOM PRICES (RESTART)",default="on"},
+  {key="custom_markets",label="CUSTOM MARTS (RESTART)",default="on"},
+  {key="chansey_healer",label="SLOT 6 CHANSEY HEAL",default="on"},
   {key="bag_encounters",label="BAG ENCOUNTER EFFECTS",default="on"},
   {key="auto_repel",label="REPEL AUTO REUSE",default="on"},
   {key="catch_assist",label="POKE DOLL CATCH BOOST",default="on"},
@@ -721,7 +1461,7 @@ return function(mod)
   local token=enc and {save=game.save,species=enc.species,level=enc.level} or nil
   if fish then lastFishing=token;lastWild=nil else lastWild=token;lastFishing=nil end
  end
- local bridge={rows=function() return menuRows end,get=option,set=setOption,pockets=true,activeSlots=bagSlots,pocketOf=pocketOf,pocketCounts=pocketCounts,
+ local bridge={profile=profileName,rows=function() return menuRows end,get=option,set=setOption,pockets=true,activeSlots=bagSlots,pocketOf=pocketOf,pocketCounts=pocketCounts,
   bagWeights=function(g,native) return weights(g,native,false,enabled("bag_encounters")) end,
   record=record,
   rescueFishing=function(g,enc,pool,rng) return rescueFishing(g,enc,pool,enabled,rng) end,
@@ -747,7 +1487,106 @@ return function(mod)
  local function event(name,fn)
   local ok,err=pcall(function() mod.events:on(name,fn) end)
   if not ok and mod.log then mod.log:warn("Items: event %s unavailable: %s",name,tostring(err)) end
+ end -- Reward data is attached to the active dataset, never to the ROM or prior save.
+ local rewardPlans=setmetatable({},{__mode="k"})
+ local hiddenWrapped=setmetatable({},{__mode="k"})
+ local commandsWrapped=setmetatable({},{__mode="k"})
+ local activeRewardPlan
+ local function refreshRewards(g)
+  local p=rewardPlans[g.data]
+  if not p then p=cpPlanRewards(g,mod,enabled);rewardPlans[g.data]=p end
+  activeRewardPlan=p
+  bridge.rewardAudit=function() return {applied=copy(p.applied),skipped=copy(p.skipped)} end
+  bridge.rewardPlan=p
+  local ow=g.overworld
+  if ow and type(ow.tryHiddenObject)=="function" and not hiddenWrapped[ow] then
+   local base=ow.tryHiddenObject
+   hiddenWrapped[ow]=true
+   ow.tryHiddenObject=function(self,x,y,...)
+    local s=g.save;local plan=rewardPlans[g.data]
+    if s and self.map and plan then
+     local key=self.map.id.."_"..x.."_"..y
+     local r=plan.hidden[key]
+     if r then
+      s.hiddenTaken=s.hiddenTaken or {}
+      if s.hiddenTaken[key] then return false end
+      cpGrant(g,r,s.hiddenTaken,cpIsUnique(g,r.id));return true
+     end
+     local c=plan.coins[key]
+     if c then
+      s.hiddenTaken=s.hiddenTaken or {}
+      if s.hiddenTaken[key] then return false end
+      if count(s,"COIN_CASE")==0 then return false end
+      local cap=tonumber(g.data.constants and g.data.constants.coinCap) or 9999
+      -- Retain the complete uncollected reward until there is room; no overflow loss.
+      if (tonumber(s.coins) or 0)+c.qty>cap then show(g,"MAKE ROOM IN YOUR COIN CASE.");return true end
+      s.coins=(tonumber(s.coins) or 0)+c.qty;s.hiddenTaken[key]=true
+      show(g,"FOUND "..c.qty.." COINS!");return true
+     end
+    end
+    return base(self,x,y,...)
+   end
+  end
+  local C=safeRequire("src.script.Commands")
+  if C and type(C.give_item)=="function" and not commandsWrapped[C] then
+   local base=C.give_item
+   commandsWrapped[C]=true
+   C.give_item=function(ctx,id,qty,got,full,...)
+    local cg=ctx and ctx.game;local s=ctx and ctx.save
+    if cg and cg==game and s==cg.save then
+     local map=ctx.overworld and ctx.overworld.map and ctx.overworld.map.id
+     if cpIsUnique(cg,id) and cpOwned(s,id) then
+      -- A quest can advance if the item already exists, but never grant a second copy.
+      local d=cg.data.items[id];cg.stringBuffer=d and d.name or id
+      return
+     end
+     if enabled("custom_rewards") then
+      if map=="OAKS_LAB" and id=="POKE_BALL" and qty==5 then
+       if full==false then full=nil end
+       local result=base(ctx,id,cpViola and 5 or 10,got,full,...)
+       if result==math.huge and s.flags then s.flags.EVENT_GOT_POKEBALLS_FROM_OAK=nil end
+       return result
+      elseif map=="SILPH_CO_11F" and id=="MASTER_BALL" and qty==1 then
+       return base(ctx,id,cpViola and 1 or 6,got,full,...)
+      end
+     end
+    end
+    return base(ctx,id,qty,got,full,...)
+   end
+  end
  end
+ wrap("save.new_game",function(next,s,...)
+  local result=next(s,...)
+  if enabled("custom_rewards") and type(result)=="table" and result.pcItems and result.pcItems.POTION==1 then result.pcItems.POTION=cpViola and 3 or 10 end
+  return result
+ end)
+ local function rewardTalk(g,ow,target)
+  if not (g and g.save and ow and ow.map and target and target.def) then return false end
+  local s=g.save;local map=ow.map.id;local plan=rewardPlans[g.data]
+  local key=target.id or (target.def.index and (map.."_obj_"..target.def.index))
+  local r=plan and key and plan.ground[key]
+  if r and (target.def.item==r.id or target.def.item==r.old) then
+   s.itemsTaken=s.itemsTaken or {}
+   local done=cpGrant(g,r,s.itemsTaken,cpIsUnique(g,r.id))
+   if done or s.itemsTaken[key] then
+    for _,list in ipairs({ow.npcs or {},ow.entities or {}}) do
+     for i=#list,1,-1 do if list[i]==target then table.remove(list,i) end end
+    end
+   end
+   return true
+  end
+  if enabled("custom_rewards") and map=="ROUTE_1" and target.def.text=="TEXT_ROUTE1_YOUNGSTER1" and not (s.flags and s.flags.EVENT_GOT_POTION_SAMPLE) then
+   local Bag=safeRequire("src.inventory.Bag")
+   local gift=cpViola and "POTION" or "BOTTLE_CAP";local qty=cpViola and 2 or 5
+   if g.data.items[gift] and Bag and Bag.add and Bag.add(s,gift,qty,g.data) then
+    s.flags=s.flags or {};s.flags.EVENT_GOT_POTION_SAMPLE=true
+    show(g,"A SAMPLE FOR YOU!\n"..(cpViola and "POTION x2!" or "BOTTLE CAP x5!"))
+   else show(g,"MAKE ROOM IN YOUR BAG.") end
+   return true
+  end
+  return false
+ end
+
  installExpShare(wrap,enabled)
  wrap("movement.speed",function(next,frames,ctx)
   local base=next(frames,ctx)
@@ -765,7 +1604,7 @@ return function(mod)
   return base
  end)
  local function patch(id,fields) if mod.content.items:get(id) then mod.content.items:patch(id,fields) end end
- for id,price in pairs(PRICES) do patch(id,{price=price}) end
+ if enabled("custom_prices") then for id,price in pairs(PRICES) do patch(id,{price=price}) end end
  for id,amount in pairs(HEAL) do
   if mod.content.items:get(id) then
    local effect="CP_ITEMS_HEAL_"..id
@@ -798,7 +1637,7 @@ return function(mod)
   if mod.content.items:get(id) then patch(id,{price=price,effect=effect,needsTarget=true})
   else mod.content.items:register(id,{id=id,name=name,price=price,effect=effect,needsTarget=true,tossable=true}) end
  end
- addItem("LINK_CORD","LINK CORD",2500,"CP_ITEMS_LINK",linkEffect)
+ addItem("LINK_CORD","LINK CORD",cpViola and 3500 or 2500,"CP_ITEMS_LINK",linkEffect)
  addItem("BOTTLE_CAP","BOTTLE CAP",PRICE_CAP,"CP_ITEMS_CAP",function(ctx) return maxDVs(ctx,false) end)
  addItem("GOLD_BOTTLE_CAP","GOLD B.CAP",PRICE_GOLD,"CP_ITEMS_GOLD",function(ctx) return maxDVs(ctx,true) end)
  -- CP02 FIX 1: text_pointers is a deep/array-appending registry.
@@ -831,7 +1670,7 @@ return function(mod)
    if changed then replacements[#replacements+1]={map=map,record=record} end
   end
  end
- for _,entry in ipairs(replacements) do registry:override(entry.map,entry.record) end
+ if enabled("custom_markets") then for _,entry in ipairs(replacements) do registry:override(entry.map,entry.record) end end
  -- Native seller tests keyItem rather than the portable tossable flag.
  -- Set it on the live, merged dataset without changing TM machine identity.
  local function init(g)
@@ -839,8 +1678,10 @@ return function(mod)
   game=g
   g.cpEditionBridgeV1=g.cpEditionBridgeV1 or {};g.cpEditionBridgeV1.items=bridge
   g.data.constants=g.data.constants or {};g.data.constants.bagSize=100
+  rewardsOn=enabled("custom_rewards")
   uniqueDoll(g)
   installPocketMenu(g,enabled);installShopUX()
+  refreshRewards(g)
   local map=g.data.items.TOWN_MAP
   if map then
    map.keyItem=true;map.tossable=false;map.price=0
@@ -875,6 +1716,9 @@ return function(mod)
    end
   end
   -- Native Bag, Mart and PC consult this live field; never submit it to registry.
+  for id,d in pairs(defs) do
+   if cpIsUnique(g,id) then d.keyItem=true;d.tossable=false end
+  end
   local doll=defs.POKE_DOLL
   if doll then doll.keyItem=true;doll.tossable=false;doll.price=0 end
   -- Wild escape move effect, leaving the player's and all trainer moves alone.
@@ -1025,7 +1869,36 @@ return function(mod)
  end
  event("save.loaded",Rocket.reset)
  event("save.created",Rocket.reset)
- event("battle.ended",Rocket.champion)
+ local slotSixUsed=setmetatable({},{__mode="k"})
+ local slotSixServices={}
+ slotSixServices.CHANSEY=function(g)
+  local party=g.save.party or {};local nurse=party[6]
+  if not nurse or (tonumber(nurse.hp) or 0)<=0 then return end
+  local Pokemon=safeRequire("src.pokemon.Pokemon")
+  for _,mon in ipairs(party) do
+   if mon.stats and tonumber(mon.stats.hp) then
+    if cpViola then
+     if (tonumber(mon.hp) or 0)>0 then mon.hp=math.min(mon.stats.hp,mon.hp+math.max(1,math.floor(mon.stats.hp/4)));mon.status=nil;mon.sleepTurns=nil;mon.toxicCounter=nil end
+    elseif Pokemon and Pokemon.heal then Pokemon.heal(mon) else
+     mon.hp=mon.stats.hp;mon.status=nil
+     for _,mv in ipairs(mon.moves or {}) do
+      local d=g.data.moves and g.data.moves[mv.id]
+      if d and tonumber(d.pp) then mv.pp=d.pp+(tonumber(mv.ppUps) or 0)*math.min(7,math.floor(d.pp/5)) end
+     end
+    end
+    mon.sleepTurns=nil;mon.toxicCounter=nil
+   end
+  end
+ end
+ event("battle.ended",function(ev)
+  Rocket.champion(ev)
+  local b=ev and ev.battle;local g=b and (b.game or game)
+  if not enabled("chansey_healer") or not b or not g or not g.save or b.demo or b.kind~="trainer" or b.safari
+     or slotSixUsed[b] or ev.result~="win" then return end
+  local sixth=g.save.party and g.save.party[6]
+  local service=sixth and slotSixServices[sixth.species]
+  if service then slotSixUsed[b]=true;service(g) end
+ end)
  event("game.ready",function(ev) if ev and ev.game then init(ev.game) end end)
  -- Coin Case: only virtual Game Corner rewards, not coin purchases,
  -- trades, scripted gifts or ordinary world coin pickups. The native
@@ -1034,6 +1907,8 @@ return function(mod)
  event("screen.pushed",function(ev)
   Rocket.hall(ev)
   local state=ev and ev.state
+  local g=state and state.game or game
+  if g and state then attachVisibleBag(g,state,enabled,false) end
   if not state or state.screenId~="SlotMachine" or slotWrapped[state] or type(state.resolveWin)~="function" then return end
   local original,baseUpdate=state.resolveWin,state.update
   slotWrapped[state]=true
@@ -1151,7 +2026,7 @@ return function(mod)
    if (not target or target.hp==nil) and b.enemy then target=b.enemy.mon end
    local hp=target and tonumber(target.hp)
    local max=target and tonumber(target.maxHP or target.maxHp or (target.stats and target.stats.hp))
-   if ballId=="SAFARIBALL" and hp and max and max>0 and hp>=max then m=m*3 end
+   if ballId=="SAFARIBALL" and hp and max and max>0 and hp>=max then m=m*(cpViola and 1.75 or 3) end
    if m>1 and type(rate)=="number" then c.rateOverride=math.min(255,math.floor(rate*m+1e-9));return next(ball,mon,def,c) end
   end
   return next(ball,mon,def,ctx)
@@ -1191,13 +2066,15 @@ return function(mod)
    local wild=(origin and origin.kind=="wild_encounter") or b.safari or matches(lastWild) or matches(lastFishing)
    if enabled("wild_dvs") and (bag.GOLD_BOTTLE_CAP or bag.BOTTLE_CAP) and wild then
     local m=b.enemy.mon;local d={}
-    if bag.GOLD_BOTTLE_CAP then for _,k in ipairs(DV_KEYS) do d[k]=15 end
+    local chanceRng=b.rng or (love and love.math and love.math.random) or math.random
+    if cpViola and chanceRng(1,100)>(bag.GOLD_BOTTLE_CAP and 25 or 20) then d=nil
+    elseif bag.GOLD_BOTTLE_CAP then for _,k in ipairs(DV_KEYS) do d[k]=15 end
     else
      local rng=b.rng or (love and love.math and love.math.random) or math.random
      for _,k in ipairs(DV_KEYS) do d[k]=rng(8,15) end
      d[DV_KEYS[rng(1,4)]]=15
     end
-    if reDV(game.data,m,d) then b.enemy.curStats=m.stats end
+    if d and reDV(game.data,m,d) then b.enemy.curStats=m.stats end
    end
    if b.safari and enabled("escape_prevention") and bag.ESCAPE_ROPE and type(b.safariEnemyTurn)=="function" then
     local vanilla=b.safariEnemyTurn
@@ -1350,6 +2227,7 @@ return function(mod)
  wrap("world.talk",function(next,ow,target)
   lastWild,lastFishing=nil,nil
   local map=ow and ow.map
+  if rewardTalk(game,ow,target) then return end
   if map and map.id==Rocket.map and target and game and game.save and
     ((target.def and target.def.text==Rocket.text) or (Rocket.spawnMap==map and Rocket.spawnId and target.id==Rocket.spawnId)) then
    Rocket.talk(game,ow);return
@@ -1415,6 +2293,17 @@ return function(mod)
  wrap("input.step",function(next,g,dt)
   init(g)
   Rocket.refresh(g)
+  local top=g and g.stack and g.stack.top and g.stack:top()
+  if top then attachVisibleBag(g,top,enabled,false) end
+  if top and top.startCloses and top.items and g.input and g.input.wasPressed and g.input:wasPressed("select") then
+   local row=top.items[top.index]
+   if row and type(row.onSelect)=="function" and (cpNorm(row.label)=="ITEM" or cpNorm(row.label)=="BAG") then
+    g.cpOpenPassives=true;row.onSelect()
+    local list=g.stack:top()
+    if list~=top then attachVisibleBag(g,list,enabled,true);g.cpOpenPassives=nil;return end
+    g.cpOpenPassives=nil
+   end
+  end
   if g and g.overworld and g.stack and g.stack:top()==g.overworld then
    autoRepel(g)
    hiker(g)
