@@ -1,0 +1,15 @@
+{
+  "version": "0.2.0-alpha.7-fix.11.2",
+  "previous_version": "0.2.0-alpha.7-fix.11.1",
+  "previous_lua51_compile": "FAIL: function has more than 60 upvalues",
+  "lua51_compile": "pass",
+  "lua51_entrypoint_upvalues": 50,
+  "lua51_registry_assertions": 474,
+  "additional_synthetic_assertions": 980,
+  "android": "pending",
+  "zip_crc": "pass",
+  "preexisting_fixture_failures": [
+    "test_coin_case.lua",
+    "test_hiker_collision.lua"
+  ]
+}

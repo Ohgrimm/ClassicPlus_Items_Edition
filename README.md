@@ -1,16 +1,18 @@
 # Classic Plus — Items Edition
 
-**Latest main build: v0.2.0-alpha.7-fix.11.1**
+**Latest main build: v0.2.0-alpha.7-fix.11.2**
 
 Organized inventory and configurable item and economy enhancements. Items and Pokémon can influence gameplay in configurable ways.
 
 ## Download
 
-- [Installable ZIP — v0.2.0-alpha.7-fix.11.1](dist/ClassicPlus_Items_Edition_v0.2.0-alpha.7-fix.11.1.zip)
+- [Installable ZIP — v0.2.0-alpha.7-fix.11.2](dist/ClassicPlus_Items_Edition_v0.2.0-alpha.7-fix.11.2.zip)
 - [SHA-256 checksum](dist/SHA256SUMS.txt)
 - [All releases](https://github.com/Ohgrimm/ClassicPlus_Items_Edition/releases)
 
-**Beta/alpha development build.** The Fix 11.1 update passed targeted automated synthetic tests; Android validation of new functions remains pending. Back up your save. Do not load Complete alongside the standalone editions.
+**Beta/alpha development build.** Fix 11.2 passed the actual Lua 5.1 compiler and targeted synthetic save checks; Android validation of new functions remains pending. Back up your save. Do not load Complete alongside the standalone editions.
+
+**Do not install Fix 11 or 11.1: a Lua 5.1 loader incompatibility can cause save-item removal. Use Fix 11.2 or restore a known-good backup.**
 
 ## Profiles
 
@@ -18,6 +20,10 @@ Original, Ohgrimm (default), and Viola (alternative balance). Select in the mod 
 
 <details>
 <summary>Detailed changes and technical notes (spoilers)</summary>
+
+- [Fix 11.2 — English](FIX11_2_EN.md)
+- [Fix 11.2 — Português do Brasil](FIX11_2_PT-BR.md)
+- [Lua 5.1 test report](TEST_RESULTS_FIX11_2.json)
 
 - [Fix 11.1 / compatibility notes — English](FIX11_1_EN.md)
 - [Notas da Fix 11.1 / compatibilidade — Português do Brasil](FIX11_1_PT-BR.md)

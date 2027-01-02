@@ -1674,7 +1674,7 @@ local function cpGrant(g,r,flags,unique)
  return true
 end
 
-return function(mod)
+local function cpConfigureItems(mod)
  local raw=mod
  local profileName
  mod,profileName=cpProfileAttach(raw,"items",{
@@ -1682,7 +1682,7 @@ return function(mod)
   running_speed="1.5",bike_speed="1.5",surf_speed="1",
   exp_share_boost="off",dark_caves="on"
  },{dexnavItemsSettingsV1=true,cpPocketOrderV1=true,cpBagProfilesV1=true})
- if profileName=="original" then return end
+ if profileName=="original" then return mod,profileName end
  cpViola=profileName=="viola"
  if cpViola then
   CP_REWARDS=CP_VIOLA_REWARDS;cpCornerCoins=650
@@ -1724,6 +1724,13 @@ return function(mod)
  addItem("LINK_CORD","LINK CORD",cpViola and 3500 or 2500,"CP_ITEMS_LINK",linkEffect)
  addItem("BOTTLE_CAP","BOTTLE CAP",PRICE_CAP,"CP_ITEMS_CAP",function(ctx) return maxDVs(ctx,false) end)
  addItem("GOLD_BOTTLE_CAP","GOLD B.CAP",PRICE_GOLD,"CP_ITEMS_GOLD",function(ctx) return maxDVs(ctx,true) end)
+ return mod,profileName
+end
+
+return function(mod)
+ local profileName
+ mod,profileName=cpConfigureItems(mod)
+ if profileName=="original" then return end
  local game, lastRepel, pending, lastWild, lastFishing
  local rewardsOn=true
  local installed=setmetatable({},{__mode="k"})

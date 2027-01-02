@@ -1,2 +1,3 @@
 dbca9bf79d12e7c4184d47ef6b99e91e043275ce9964cbb041a2dd48d10969eb  ClassicPlus_Items_Edition_v0.2.0-alpha.7-fix.9.zip
 593504870bb030eff9103fa8d440eaba823be0c45a49cdbd1fd371e245590cad  ClassicPlus_Items_Edition_v0.2.0-alpha.7-fix.11.1.zip
+04f87d9ea70b485294b489c980d7576a2ab0f7164e67e4e18a3fad847cf932d5  ClassicPlus_Items_Edition_v0.2.0-alpha.7-fix.11.2.zip
