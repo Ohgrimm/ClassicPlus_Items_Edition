@@ -1,5 +1,7 @@
 # Classic Plus — Viola profile (experimental)
 
+[Português do Brasil](VIOLA_BALANCE_PT-BR.md) · [Fix 5 support abilities](HOTFIX5_EN.md)
+
 All profile selection is in the mod manager settings. Restart the game fully
 after switching. Each edition independently offers ORIGINAL, OHGRIMM (default)
 and VIOLA. This is a nightly candidate, not a stable release. If an edition is
@@ -45,7 +47,7 @@ recognized; machines and balls keep their own pockets.
 | Running | Auto 1.5x template | hold B 1.5x |
 | Bicycle / Surf | 1.5x / 1.5x | 1.5x / 1x |
 
-Chansey must be conscious in sixth party slot. No healing on wild victories or
+Chansey must be conscious in party slots 4–6 (Fix 5 onward). No healing on wild victories or
 captures. Poké Flute auto wake and Repel auto-reuse retained. Bottle Cap and Gold
 direct use still maximize one/all DVs. Trade evolutions via Link Cord remain.
 

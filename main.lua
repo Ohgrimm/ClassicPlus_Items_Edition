@@ -294,9 +294,14 @@ end
 -- Recover a failed fishing roll only in a real pool; no invented species.
 -- The Old Rod already bites every time in the engine. Rescue rolls use
 -- the engine RNG without retrying downstream hooks or changing the pool.
+local support
 local function rescueFishing(game,enc,pool,enabled,rng)
- if enc or not enabled("rod_bite") or type(pool)~="table" or #pool==0 then return enc end
- local bonus=strongest(game,ROD_BOOST)
+ if enc or type(pool)~="table" or #pool==0 then return enc end
+ local bonus=enabled("rod_bite") and strongest(game,ROD_BOOST) or 0
+ if enabled("party_aquatic") and support and support(game,"party_aquatic") then
+  local aquatic=cpViola and .15 or .25
+  bonus=1-(1-bonus)*(1-aquatic)
+ end
  if bonus<=0 then return nil end
  if bonus<1 and rng(1,100)>math.floor(bonus*100+.5) then return nil end
  local r=pool[rng(1,#pool)]
@@ -371,6 +376,35 @@ local function cpItemDescription(g,id)
  else details[#details+1]=tostring(d.description or (d.keyItem and "KEY ITEM." or "GENERAL ITEM.")) end
  return name.."\n"..table.concat(details,"\n")
 end
+local function normalizedPockets(raw)
+ local out,seen={},{}
+ for _,p in ipairs(type(raw)=="table" and raw or {}) do
+  if POCKET_CAP[p] and not seen[p] then seen[p]=true;out[#out+1]=p end
+ end
+ for _,p in ipairs(POCKETS) do if not seen[p] then out[#out+1]=p end end
+ return out
+end
+local function swapPhysical(game,Bag,first,second)
+ local s=game.save
+ if type(Bag.swap)~="function" or not s or not first or not second or first==second then return false end
+ local scratch={inventory=copy(s.inventory),bagOrder=copy(s.bagOrder),bagStacks={}}
+ for id,stacks in pairs(s.bagStacks or {}) do if type(stacks)=="table" then scratch.bagStacks[id]=copy(stacks) end end
+ local ok,changed=pcall(Bag.swap,scratch,first,second,game.data)
+ if not ok or changed==false then return false end
+ for id,n in pairs(s.inventory or {}) do if scratch.inventory[id]~=n then return false end end
+ for id,n in pairs(scratch.inventory) do if (s.inventory or {})[id]~=n then return false end end
+ if type(scratch.bagOrder)~="table" then return false end
+ local differs=#scratch.bagOrder~=#(s.bagOrder or {})
+ for i,id in ipairs(scratch.bagOrder) do if id~=(s.bagOrder or {})[i] then differs=true end end
+ for id,v in pairs(scratch.bagStacks or {}) do
+  local old=(s.bagStacks or {})[id] or {}
+  if #v~=#old then differs=true end
+  for i,n in ipairs(v) do if n~=old[i] then differs=true end end
+ end
+ if not differs then return false end
+ s.bagOrder,s.bagStacks=scratch.bagOrder,scratch.bagStacks
+ return true
+end
 local pocketInstances=setmetatable({},{__mode="k"})
 local last,positions=setmetatable({},{__mode="k"}),setmetatable({},{__mode="k"})
 local function attachPocketMenu(game,list,opts,enabled)
@@ -378,9 +412,11 @@ local function attachPocketMenu(game,list,opts,enabled)
   if not Bag or not list or pocketInstances[list] or list.cpBagUnfiltered then return list end
   local bridge=game and game.cpEditionBridgeV1 and game.cpEditionBridgeV1.items
   if not bridge or not bridge.pockets or opts and (opts.cpAll or opts.battle and (opts.battle.demo or opts.battle.safari)) or not list or type(list.items)~="table" or type(list.onChoose)~="function" or type(list.update)~="function" or type(list.draw)~="function" then return list end
-  local tabs={"misc","medicine","balls","machines","keys","passives"}
+  local tabs=normalizedPockets(bridge.getPocketOrder and bridge.getPocketOrder())
+  tabs[6]="passives"
+  local function tabFor(p) for i=1,5 do if tabs[i]==p then return i end end return 1 end
   pocketInstances[list]=true
-  local tab=opts and opts.passives and 6 or opts and opts.battle and 3 or math.min(5,last[game.save] or 1)
+  local tab=opts and opts.passives and 6 or opts and opts.battle and tabFor("balls") or tabFor(last[game.save] or "misc")
   local nativeChoose,baseUpdate,baseDraw=list.onChoose,list.update,list.draw
   local cancel=list.items[#list.items]
   local displayed,anchor
@@ -389,7 +425,7 @@ local function attachPocketMenu(game,list,opts,enabled)
    local row=list.items and list.items[list.index]
    positions[game.save]=positions[game.save] or {}
    local p={id=row and row.value,slot=row and row.slot,index=list.index,scroll=list.scroll}
-   positions[game.save][tab]=p;anchor=p
+   positions[game.save][tabs[tab]]=p;anchor=p
   end
   local function refresh(reset)
    local rows=bagRows(game);local all={};local counts=pocketCounts(game)
@@ -422,7 +458,7 @@ local function attachPocketMenu(game,list,opts,enabled)
    list.items=all;displayed=all;list.title=pocketTitle(game,p)
    if reset then
     list.index,list.scroll,list.swapIndex=1,0,nil
-    anchor=not (opts and opts.battle) and positions[game.save] and positions[game.save][tab] or nil
+    anchor=not (opts and opts.battle) and positions[game.save] and positions[game.save][tabs[tab]] or nil
    end
    if anchor then
     local found
@@ -446,8 +482,13 @@ local function attachPocketMenu(game,list,opts,enabled)
    if not item or item.cancel then return end
    if not l.swapIndex then l.swapIndex=l.index;return end
    local from=l.items[l.swapIndex]
-   if from and from.cpPhysical and item.cpPhysical and l.swapIndex~=l.index then
-    Bag.swap(game.save,from.cpPhysical,item.cpPhysical,game.data);l.swapIndex=nil;refresh(false)
+   if l.swapIndex==l.index then l.swapIndex=nil;return end
+   if from and from.cpPhysical and item.cpPhysical then
+    local changed=swapPhysical(game,Bag,from.cpPhysical,item.cpPhysical)
+    l.swapIndex=nil;anchor=nil;refresh(false)
+    if changed then
+     local Sound=safeRequire("src.core.Sound");if Sound and Sound.play then pcall(Sound.play,game.data,"Swap") end
+    else show(game,"SWAP NOT COMPLETED. ITEMS UNCHANGED.") end
    end
   end
   list.onSelectKey=swap
@@ -465,10 +506,26 @@ local function attachPocketMenu(game,list,opts,enabled)
    local delta=input:wasPressed("left") and -1 or input:wasPressed("right") and 1 or 0
    if delta~=0 then
     if tab==6 then return end
-    remember();tab=(tab-1+delta)%5+1;last[game.save]=tab;refresh(true)
+    local reorder=not (opts and opts.battle) and (input:wasPressed("select") or (type(input.isDown)=="function" and input:isDown("select")))
+    if reorder then
+     remember()
+     local other=tab+delta
+     self.swapIndex=nil
+     if other>=1 and other<=5 then
+      tabs[tab],tabs[other]=tabs[other],tabs[tab];tab=other
+      if bridge.setPocketOrder then bridge.setPocketOrder(tabs) end
+      last[game.save]=tabs[tab];anchor=nil;refresh(true)
+     end
+     return
+    end
+    remember();tab=(tab-1+delta)%5+1;last[game.save]=tabs[tab];refresh(true)
     game.bagSavedMenuItem,game.bagListScrollOffset=0,0
     return
    end
+   -- Own SELECT in this virtual list; never let the native callback use
+   -- filtered row positions as native physical indexes.
+   if input:wasPressed("select") then return swap(self.items[self.index],self) end
+   if self.swapIndex and input:wasPressed("b") then self.swapIndex=nil;return end
    local result=baseUpdate(self,dt)
    if game.stack and game.stack:top()==self then remember();anchor=nil end
    return result
@@ -486,6 +543,14 @@ local function attachPocketMenu(game,list,opts,enabled)
    end
   end
   list.cpOpenPassives=function() remember();tab=6;refresh(true) end
+  list.cpFocusItem=function(id)
+   if not game.data.items[id] then return false end
+   tab=tabFor(pocketOf(game,id));refresh(true)
+   for i,r in ipairs(list.items) do if r.value==id then
+    list.index=i;list.scroll=math.max(0,i-(list.cursorRows or list.rows or 3));return true
+   end end
+   return false
+  end
   refresh(true)
   return list
 end
@@ -653,7 +718,35 @@ local function families(mons)
  if not familyCache[mons] then familyCache[mons]=buildFamilies(mons) end
  return familyCache[mons]
 end
-local function weights(game,native,partyEnabled,bagEnabled)
+local CP_SUPPORT={
+ GASTLY={kind="party_repel",rank=1,label="REPEL"},
+ HAUNTER={kind="party_repel",rank=2,label="SUPER REPEL"},
+ GENGAR={kind="party_repel",rank=3,label="MAX REPEL"},
+ ABRA={kind="party_escape",rank=1,label="ESCAPE BLOCK"},
+ KADABRA={kind="party_escape",rank=2,label="ESCAPE BLOCK"},
+ ALAKAZAM={kind="party_escape",rank=3,label="ESCAPE BLOCK"},
+ DROWZEE={kind="party_sleep",rank=1,label="WILD SLEEP"},
+ HYPNO={kind="party_sleep",rank=2,label="WILD SLEEP"},
+ CHANSEY={kind="chansey_healer",rank=1,label="TRAINER WIN HEAL"},
+ MEOWTH={kind="party_treasure",rank=1,label="TREASURE HUNTER"},
+ GOLDUCK={kind="party_aquatic",rank=1,label="AQUATIC EXPERT"},
+ DITTO={kind="party_rare",rank=1,label="ADAPTABILITY"}
+}
+local function supportAt(game,index)
+ local party=game and game.save and game.save.party
+ local mon=party and party[index]
+ local def=mon and CP_SUPPORT[mon.species]
+ return def,mon,index>=4 and index<=6 and mon and (tonumber(mon.hp) or 0)>0
+end
+support=function(game,kind)
+ local best,source
+ for i=4,6 do
+  local d,mon,active=supportAt(game,i)
+  if active and d and d.kind==kind and (not best or d.rank>best.rank) then best,source=d,mon end
+ end
+ return best,source
+end
+local function weights(game,native,partyEnabled,bagEnabled,repelEnabled,rareEnabled)
  local w=copy(native)
  if not game or not game.save or not game.data then return w end
  local bag=bagEnabled and bagSet(game) or {}; local mons=game.data.pokemon or {};local f=partyEnabled and families(mons) or {}
@@ -663,8 +756,22 @@ local function weights(game,native,partyEnabled,bagEnabled)
   table.sort(ids,function(a,b) if w[a]==w[b] then return a<b end return w[a]<w[b] end)
   if #ids>1 then local lo,hi=ids[1],ids[#ids];if cpViola then w[lo]=w[lo]*2 else w[lo],w[hi]=w[hi],w[lo] end end
  end
+ if rareEnabled and not bag.RARE_CANDY and support(game,"party_rare") then
+  local lo,hi=math.huge,0
+  for _,n in pairs(native) do if n>0 then lo=math.min(lo,n);hi=math.max(hi,n) end end
+  if lo<hi then
+   for id,n in pairs(native) do if n==lo then w[id]=w[id]*(cpViola and 1.5 or 2) end end
+  end
+ end
  local rf
  for _,id in ipairs(REPEL_ORDER) do if bag[id] then rf=REPEL_FACTOR[id];break end end
+ if repelEnabled then
+  local d=support(game,"party_repel")
+  if d then
+   local factor=REPEL_FACTOR[REPEL_ORDER[4-d.rank]]
+   rf=rf~=nil and math.min(rf,factor) or factor
+  end
+ end
  for id,x in pairs(w) do
   local m=1; local d=mons[id]
   if partyEnabled then
@@ -707,7 +814,7 @@ local function nativeRows(game,raw,fish)
  end
  return rows
 end
-local function rollWeighted(game,rows,original,rng,partyEnabled,bagEnabled)
+local function rollWeighted(game,rows,original,rng,partyEnabled,bagEnabled,repelEnabled,rareEnabled)
  if not original or not original.species or #rows==0 then return original end
  local raw={};local native=false
  for _,r in ipairs(rows) do
@@ -715,7 +822,7 @@ local function rollWeighted(game,rows,original,rng,partyEnabled,bagEnabled)
   if r.species==original.species and r.level==original.level then native=true end
  end
  if not native then return original end
- local w=weights(game,raw,partyEnabled,bagEnabled);local total=0;local changed=false
+ local w=weights(game,raw,partyEnabled,bagEnabled,repelEnabled,rareEnabled);local total=0;local changed=false
  for id,x in pairs(w) do total=total+x;if math.abs(x-raw[id])>1e-9 then changed=true end end
  if total<=0 then return nil end
  if not changed or type(rng)~="function" then return original end
@@ -1313,7 +1420,7 @@ return function(mod)
   chansey_healer="on",escape_prevention="off",running_mode="hold",
   running_speed="1.5",bike_speed="1.5",surf_speed="1",
   exp_share_boost="off",dark_caves="on"
- },{dexnavItemsSettingsV1=true})
+ },{dexnavItemsSettingsV1=true,cpPocketOrderV1=true})
  if profileName=="original" then return end
  cpViola=profileName=="viola"
  if cpViola then
@@ -1406,7 +1513,13 @@ return function(mod)
   {key="custom_corner_coins",label="HIDDEN GAME CORNER COINS (RESTART)",default="on"},
   {key="custom_prices",label="CUSTOM PRICES (RESTART)",default="on"},
   {key="custom_markets",label="CUSTOM MARTS (RESTART)",default="on"},
-  {key="chansey_healer",label="SLOT 6 CHANSEY HEAL",default="on"},
+  {key="chansey_healer",label="PARTY 4-6 CHANSEY HEAL",default="on"},
+  {key="party_repel",label="PARTY 4-6 GHOST REPEL",default="on"},
+  {key="party_escape",label="PARTY 4-6 ESCAPE BLOCK",default="on"},
+  {key="party_sleep",label="PARTY 4-6 WILD SLEEP",default="on"},
+  {key="party_treasure",label="MEOWTH: TREASURE HUNTER",default="on"},
+  {key="party_aquatic",label="GOLDUCK: AQUATIC EXPERT",default="on"},
+  {key="party_rare",label="DITTO: ADAPTABILITY",default="on"},
   {key="bag_encounters",label="BAG ENCOUNTER EFFECTS",default="on"},
   {key="auto_repel",label="REPEL AUTO REUSE",default="on"},
   {key="catch_assist",label="POKE DOLL CATCH BOOST",default="on"},
@@ -1457,19 +1570,49 @@ return function(mod)
   return true
  end
  local function enabled(k) return option(k)~="off" end
+ local function escapeBlock(g)
+  if enabled("party_escape") then
+   local _,mon=support(g,"party_escape")
+   if mon then return mon.species end
+  end
+  if enabled("escape_prevention") and bagSet(g).ESCAPE_ROPE then return "ESCAPE ROPE" end
+ end
  local function record(enc,fish)
   local token=enc and {save=game.save,species=enc.species,level=enc.level} or nil
   if fish then lastFishing=token;lastWild=nil else lastWild=token;lastFishing=nil end
  end
- local bridge={profile=profileName,rows=function() return menuRows end,get=option,set=setOption,pockets=true,activeSlots=bagSlots,pocketOf=pocketOf,pocketCounts=pocketCounts,
-  bagWeights=function(g,native) return weights(g,native,false,enabled("bag_encounters")) end,
+ local pocketFallback
+ local function getPocketOrder()
+  if mod.save and mod.save.get then
+   local ok,value=pcall(function()return mod.save:get("cpPocketOrderV1",{})end)
+   if ok and type(value)=="table" then return normalizedPockets(value) end
+  end
+  return normalizedPockets(pocketFallback)
+ end
+ local function setPocketOrder(v)
+  local order=normalizedPockets(v);pocketFallback=order
+  if mod.save and mod.save.set then pcall(function()mod.save:set("cpPocketOrderV1",order)end) end
+ end
+ local bridge={profile=profileName,getPocketOrder=getPocketOrder,setPocketOrder=setPocketOrder,rows=function() return menuRows end,get=option,set=setOption,pockets=true,activeSlots=bagSlots,pocketOf=pocketOf,pocketCounts=pocketCounts,
+  bagWeights=function(g,native) return weights(g,native,false,enabled("bag_encounters"),enabled("party_repel"),enabled("party_rare")) end,
+  supportLabel=function(g,index)
+   local d,_,active=supportAt(g,index)
+   if not d then return nil end
+   if not active or not enabled(d.kind) then return d.label.." [OFF]" end
+   local best,mon=support(g,d.kind)
+   local _,this=supportAt(g,index)
+   return d.label..(best and mon==this and " [ON]" or " [SUPPRESSED]")
+  end,
   record=record,
   rescueFishing=function(g,enc,pool,rng) return rescueFishing(g,enc,pool,enabled,rng) end,
   signature=function(g)
-   local parts={option("bag_encounters")};local bag=bagSet(g)
+   local parts={option("bag_encounters"),option("party_repel"),option("party_rare")};local bag=bagSet(g)
+   parts[#parts+1]=(enabled("party_rare") and support(g,"party_rare")) and "DITTO" or ""
+   local repel=enabled("party_repel") and support(g,"party_repel")
+   parts[#parts+1]=repel and tostring(repel.rank) or "0"
    local ids={};for id in pairs(bag) do ids[#ids+1]=id end;table.sort(ids)
    for _,id in ipairs(ids) do parts[#parts+1]=id end
-   if enabled("bag_encounters") and (bag.REPEL or bag.SUPER_REPEL or bag.MAX_REPEL) then
+   if repel or (enabled("bag_encounters") and (bag.REPEL or bag.SUPER_REPEL or bag.MAX_REPEL)) then
     local own={};for id,v in pairs(g.save.pokedex and g.save.pokedex.owned or {}) do if v==true or v==1 then own[#own+1]=tostring(id) end end
     table.sort(own);parts[#parts+1]=table.concat(own,",")
    end
@@ -1600,6 +1743,7 @@ return function(mod)
    if not input or type(input.isDown)~="function" or not input:isDown("b") then return base end
   end
   local factor=tonumber(option(k)) or 1
+  if ctx.surfing and enabled("party_aquatic") and support(ctx.game or game,"party_aquatic") then factor=math.min(2,factor*(cpViola and 1.15 or 1.25)) end
   if factor>1 and type(base)=="number" then return math.max(1,math.floor(base/factor+.5)) end
   return base
  end)
@@ -1727,10 +1871,10 @@ return function(mod)
    local original=record.perform
    record.perform=function(ctx)
     local b=ctx.battle
-    if b and b.kind=="wild" and not b.demo and ctx.user and not ctx.user.isPlayer
-      and enabled("escape_prevention") and bagSet(game).ESCAPE_ROPE then
+    local source=b and b.kind=="wild" and not b.demo and ctx.user and not ctx.user.isPlayer and escapeBlock(b.game or game)
+    if source then
      if b.cancelMoveAnim then b:cancelMoveAnim() end
-     ctx.say("The ESCAPE ROPE prevented escape!")
+     ctx.say(source.." prevented escape!")
      return
     end
     return original(ctx)
@@ -1867,13 +2011,54 @@ return function(mod)
    local _,msg=Rocket.buy(g);show(g,msg)
   end})
  end
- event("save.loaded",Rocket.reset)
- event("save.created",Rocket.reset)
- local slotSixUsed=setmetatable({},{__mode="k"})
- local slotSixServices={}
- slotSixServices.CHANSEY=function(g)
-  local party=g.save.party or {};local nurse=party[6]
-  if not nurse or (tonumber(nurse.hp) or 0)<=0 then return end
+ -- Rocket reset is coordinated with pending treasure notification below.
+ local partyHealUsed=setmetatable({},{__mode="k"})
+ local treasureUsed=setmetatable({},{__mode="k"})
+ local aquaticBattles=setmetatable({},{__mode="k"})
+ local pendingTreasure
+ -- Only low-value repeatable consumables, using native Bag capacity.
+ -- Roll once per completed battle; visual feedback waits for an idle field state.
+ local function treasure(g,b,ev)
+  if treasureUsed[b] or b.demo or b.safari then return end
+  if not ((b.kind=="trainer" and ev.result=="win") or (b.kind=="wild" and (ev.result=="win" or ev.result=="catch" or ev.result=="caught"))) then return end
+  local aquatic=b.kind=="wild" and aquaticBattles[b]==g.save and enabled("party_aquatic") and support(g,"party_aquatic")
+  local meowth=enabled("party_treasure") and support(g,"party_treasure")
+  if not aquatic and not meowth then return end
+  treasureUsed[b]=true
+  local rng=(love and love.math and love.math.random) or math.random
+  if rng(1,100)>(cpViola and 10 or 25) then return end
+  local pool={}
+  local source=aquatic and "GOLDUCK" or "MEOWTH"
+  local candidates=aquatic and {"FRESH_WATER","POTION","ANTIDOTE","GREAT_BALL","SUPER_POTION"} or {"POTION","POKE_BALL","ANTIDOTE","AWAKENING","PARLYZ_HEAL","BURN_HEAL","ICE_HEAL"}
+  for _,id in ipairs(candidates) do
+   if g.data.items[id] and not cpIsUnique(g,id) then pool[#pool+1]=id end
+  end
+  if #pool==0 then return end
+  local id=pool[rng(1,#pool)]
+  local Bag=safeRequire("src.inventory.Bag")
+  if not Bag or type(Bag.add)~="function" then return end
+  local before=count(g.save,id)
+  if not fitsPocket(g,g.save,id,1,g.data,Bag.add) then return end
+  local ok,added=pcall(Bag.add,g.save,id,1,g.data)
+  if ok and added and count(g.save,id)==before+1 then pendingTreasure={save=g.save,id=id,source=source} end
+ end
+ event("save.loaded",function(...) pendingTreasure=nil;Rocket.reset(...) end)
+ event("save.created",function(...) pendingTreasure=nil;Rocket.reset(...) end)
+ local function treasureNotice(g)
+  local r=pendingTreasure
+  if not r then return end
+  if r.save~=g.save then pendingTreasure=nil;return end
+  local ow=g.overworld
+  if not ow or ow.transitioning or not g.stack or g.stack:top()~=ow
+     or (ow.player and (ow.player.moving or ow.player.inputLocked))
+     or (ow.runner and ow.runner.isRunning and ow.runner:isRunning())
+     or #(ow.scriptMoves or {})>0 then return end
+  pendingTreasure=nil
+  local d=g.data.items[r.id]
+  show(g,r.source..(cpLocale(g) and " ACHOU " or " FOUND ")..tostring(d and d.name or r.id).."!")
+ end
+ local function healParty(g)
+  local party=g.save.party or {}
   local Pokemon=safeRequire("src.pokemon.Pokemon")
   for _,mon in ipairs(party) do
    if mon.stats and tonumber(mon.stats.hp) then
@@ -1893,11 +2078,10 @@ return function(mod)
  event("battle.ended",function(ev)
   Rocket.champion(ev)
   local b=ev and ev.battle;local g=b and (b.game or game)
+  if b and g and g.save then treasure(g,b,ev) end
   if not enabled("chansey_healer") or not b or not g or not g.save or b.demo or b.kind~="trainer" or b.safari
-     or slotSixUsed[b] or ev.result~="win" then return end
-  local sixth=g.save.party and g.save.party[6]
-  local service=sixth and slotSixServices[sixth.species]
-  if service then slotSixUsed[b]=true;service(g) end
+     or partyHealUsed[b] or ev.result~="win" then return end
+  if support(g,"chansey_healer") then partyHealUsed[b]=true;healParty(g) end
  end)
  event("game.ready",function(ev) if ev and ev.game then init(ev.game) end end)
  -- Coin Case: only virtual Game Corner rewards, not coin purchases,
@@ -2003,7 +2187,7 @@ return function(mod)
    local player=game.overworld and game.overworld.player
    if (ctx and (ctx.terrain=="water" or ctx.surfing==true)) or (player and player.surfing==true) or not def.grass then raw=def.water end
   end
-  local enc=rollWeighted(game,nativeRows(game,raw,false),original,ctx and ctx.rng,PARTY_AFFINITY,enabled("bag_encounters"))
+  local enc=rollWeighted(game,nativeRows(game,raw,false),original,ctx and ctx.rng,PARTY_AFFINITY,enabled("bag_encounters"),enabled("party_repel"),enabled("party_rare"))
   record(enc,false);return enc
  end)
  wrap("encounter.fishing",function(next,rod,map,pool)
@@ -2012,7 +2196,7 @@ return function(mod)
   original=rescueFishing(game,original,pool,enabled,(love and love.math and love.math.random) or math.random)
   if not original then record(nil,true);return nil end
   local raw=type(pool)=="table" and #pool>0 and pool or (rod=="OLD_ROD" and original and {original} or {})
-  local enc=rollWeighted(game,nativeRows(game,raw,true),original,love and love.math and love.math.random,PARTY_AFFINITY,enabled("bag_encounters"))
+  local enc=rollWeighted(game,nativeRows(game,raw,true),original,love and love.math and love.math.random,PARTY_AFFINITY,enabled("bag_encounters"),enabled("party_repel"),enabled("party_rare"))
   record(enc,true);return enc
  end)
  wrap("catch.rate",function(next,ball,mon,def,ctx)
@@ -2064,6 +2248,9 @@ return function(mod)
     return token and token.save==game.save and token.species==b.enemy.mon.species and token.level==b.enemy.mon.level
    end
    local wild=(origin and origin.kind=="wild_encounter") or b.safari or matches(lastWild) or matches(lastFishing)
+   local player=game.overworld and game.overworld.player
+   if not b.safari and (matches(lastFishing) or (origin and (origin.kind=="fishing" or origin.kind=="fish_encounter"))
+       or (wild and player and player.surfing==true)) then aquaticBattles[b]=game.save end
    if enabled("wild_dvs") and (bag.GOLD_BOTTLE_CAP or bag.BOTTLE_CAP) and wild then
     local m=b.enemy.mon;local d={}
     local chanceRng=b.rng or (love and love.math and love.math.random) or math.random
@@ -2076,10 +2263,19 @@ return function(mod)
     end
     if d and reDV(game.data,m,d) then b.enemy.curStats=m.stats end
    end
-   if b.safari and enabled("escape_prevention") and bag.ESCAPE_ROPE and type(b.safariEnemyTurn)=="function" then
+   -- Apply exactly once on a normal wild battle's start. Preserve
+   -- any already-existing major status, demos and Safari's special rules.
+   if enabled("party_sleep") and not b.safari and support(game,"party_sleep") then
+    local target=b.enemy.mon
+    if not target.status and (tonumber(target.hp) or 0)>0 then
+     local turns=cpViola and 2 or 3
+     target.status="SLP";target.sleepTurns=turns;b.enemy.sleepTurns=turns
+    end
+   end
+   if b.safari and type(b.safariEnemyTurn)=="function" then
     local vanilla=b.safariEnemyTurn
     b.safariEnemyTurn=function(self)
-     if not enabled("escape_prevention") or not bagSet(game).ESCAPE_ROPE then return vanilla(self) end
+     if not escapeBlock(self.game or game) then return vanilla(self) end
      if (self.baitFactor or 0)>0 then
       self.baitFactor=self.baitFactor-1
       self:sayNext(self:romLine("_SafariZoneEatingText",self.enemy.name))
@@ -2305,7 +2501,8 @@ return function(mod)
    end
   end
   if g and g.overworld and g.stack and g.stack:top()==g.overworld then
-   autoRepel(g)
+   treasureNotice(g)
+   if g.stack:top()==g.overworld then autoRepel(g) end
    hiker(g)
    rocketSpawn(g)
   end

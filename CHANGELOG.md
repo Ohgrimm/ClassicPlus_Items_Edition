@@ -1,3 +1,10 @@
+# Hotfix 5 — 0.2.0-alpha.7-fix.5 (experimental)
+
+- Correções de interface, atalhos, Bag e novos passivos configuráveis nas edições correspondentes.
+- UI, contextual shortcuts, inventory fixes and configurable party support in the corresponding modules.
+- [PT-BR](HOTFIX5_PT-BR.md) / [EN](HOTFIX5_EN.md)
+- 35/35 synthetic suites passed; Android pending.
+
 # Items 0.2.0-alpha.7 — experimental
 
 Corresponds to Complete Beta 15. Carries Beta 14; optional existing LUCKY_EGG in first 6 slots grants x1.5 XP, never double-stacks with EXP.ALL Lucky Boost. No new Lucky Egg item ID (absent in native Gen 1); existing EXP.ALL x1.5 default retained. All earlier CP features carried forward.
