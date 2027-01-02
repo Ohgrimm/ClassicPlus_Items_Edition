@@ -1,74 +1,31 @@
 # Classic Plus — Items Edition
 
-**Alpha 2 Fix 4 · v0.2.0-alpha.2-fix.4 · Public testing preview / Versão de testes**
+**Latest experimental Nightly: v0.2.0-alpha.7-fix.4**
 
-Independent, optional Classic Plus add-on for Gen1recomp (native API 3), targeting
-American Red, Blue and Yellow. Interface reference: v0.4.17. Actual Android
-validation of this exact build is still pending.
+Organized inventory and configurable item and economy enhancements. Items and Pokémon can influence gameplay in configurable ways.
 
 ## Download
 
-[Download the installable ZIP](dist/ClassicPlus_Items_Edition_v0.2.0-alpha.2-fix.4.zip) · [Releases](https://github.com/Ohgrimm/ClassicPlus_Items_Edition/releases) · [SHA-256](dist/SHA256SUMS.txt)
+- [Installable ZIP — v0.2.0-alpha.7-fix.4](https://github.com/Ohgrimm/ClassicPlus_Items_Edition/raw/19ea29b1f630fb93a4df796c642db0db9bddfed6/dist/ClassicPlus_Items_Edition_v0.2.0-alpha.7-fix.4.zip)
+- [Nightly source and documentation](https://github.com/Ohgrimm/ClassicPlus_Items_Edition/tree/nightly/beta15-fix4)
+- [All releases](https://github.com/Ohgrimm/ClassicPlus_Items_Edition/releases)
+- [SHA-256 checksum](https://github.com/Ohgrimm/ClassicPlus_Items_Edition/blob/19ea29b1f630fb93a4df796c642db0db9bddfed6/dist/SHA256SUMS.txt)
 
-Import the named release ZIP, **not** GitHub's automatic source-code archive.
-See [installation](INSTALLATION.md) and [changelog](CHANGELOG.md).
+**Experimental pre-release.** 31/31 synthetic suites passed; Android validation is pending. Back up your save. Do not load Complete alongside the standalone editions.
 
-## Included features
+## Profiles
 
-- Full mart-stock overrides, no duplicates, maximum 10 products per vendor; custom shops and item prices.
-- Escape Rope unique gift from a collidable Hiker inside the Mt. Moon Pokémon Center; reusable, not sold or stacked. Reusable TMs, Link Cord and Bottle Caps.
-- HP healing/repriced consumables, Repel auto-reuse and passive first-three-Bag-slot encounter effects with optional Exploration/DexNav integration.
-- Coin Case in the first three actual Bag slots: 10× virtual Game Corner rewards and existing 10× trainer payout when enabled, with native cap of 9,999 casino coins. No change to the outcome or stakes.
-- Post-League Team Rocket vendor at Silph Co. 1F: $100,000 Master Ball, one purchase credit per verified League win. Credits are per-save and consumed only on successful purchase. Battle's win count is authoritative when present.
-- Safari Ball at Indigo Plateau; both Caps in the vitamin vendor inventory; Link Cord at Celadon.
+Original, Ohgrimm (default), and Viola (alternative balance). Select in the mod manager and restart the game fully. Profile changes do not rewind campaign progress. Optional save conversion is irreversible: see technical notes first.
 
-## Compatibility and testing
+<details>
+<summary>Detailed changes and technical notes (spoilers)</summary>
 
-The compatible independent trio is **Exploration R38 + Items Alpha 2 Fix 4 +
-Battle Alpha 4** (each optional for its own scope). Their runtime sources and
-manifests are byte-for-byte the same as those bundled in Complete Beta 1.
-Never enable Complete alongside any standalone editions or older CP01/CP02.
-Keep the existing mod ID `classic_plus_items_edition` when replacing an older revision.
+- [Balance and profiles](https://github.com/Ohgrimm/ClassicPlus_Items_Edition/blob/19ea29b1f630fb93a4df796c642db0db9bddfed6/VIOLA_BALANCE.md)
+- [Campaign rewards](https://github.com/Ohgrimm/ClassicPlus_Items_Edition/blob/19ea29b1f630fb93a4df796c642db0db9bddfed6/ClassicPlus_Viola_Questionario_Itens.txt)
+- [Nightly documentation](https://github.com/Ohgrimm/ClassicPlus_Items_Edition/tree/19ea29b1f630fb93a4df796c642db0db9bddfed6)
 
-18,610 synthetic assertions passed across the three standalone editions,
-including cross-edition integration. The full Complete suites add 5,347
-assertions (23,957 total). See [test results](docs/TEST_RESULTS.txt).
-These are simulated API and behavior checks, not actual Android gameplay.
+</details>
 
-Live shop and NPC interactions, actual coin payout, persistent Rocket ledger, capture/escape effects and Key Item behavior need Android validation. Bottle Cap manual DV selection and final fine-tuning of provisional passive values remain pending. Old unrecorded League victories are not reconstructed.
+## License and notice
 
-## Português (Brasil)
-
-**Versão independente atual: Alpha 2 Fix 4**. Importável separadamente, compatível
-com as outras duas edições na combinação indicada acima. Faça backup dos
-saves, desative versões antigas e não ative junto da Complete.
-
-- Override total dos estoques, limite de 10 produtos por vendedor e nenhum item duplicado.
-- Escape Rope como item-chave reutilizável, entregue pelo Hiker com colisão; TMs reutilizáveis, Link Cord e Bottle Caps.
-- Reequilíbrio de preços, cura, repelentes e efeitos passivos da Bag; opções internas via DexNav quando Exploration está ativa.
-- Coin Case nos três primeiros slots: 10× nos ganhos virtuais do Game Corner e dos treinadores quando o efeito está ligado; limite nativo de 9.999 moedas.
-- Rocket no Silph Co. 1F pós-Liga vende Master Ball por $100.000, uma compra por vitória completa registrada.
-- Safari Ball e Caps no Indigo Plateau, Link Cord em Celadon.
-
-18.610 verificações sintéticas nas três edições separadas; 23.957 incluindo a
-Complete. Testes reais em Android ainda pendentes. Em caso de problema, abra uma
-[Issue](https://github.com/Ohgrimm/ClassicPlus_Items_Edition/issues) com versão, jogo, aparelho, módulos ativos, passos para
-reproduzir e comportamento observado. Não envie ROMs ou dados privados.
-
-## Other editions
-
-- [Exploration Edition](https://github.com/Ohgrimm/ClassicPlus_Exploration_Edition)
-- [Battle Edition](https://github.com/Ohgrimm/ClassicPlus_Battle_Edition)
-- [Complete Edition](https://github.com/Ohgrimm/ClassicPlus_Complete_Edition)
-
-## License / Licença
-
-[Classic Plus Personal Use and Distribution License v1.0](LICENSE).
-Free for personal non-commercial use, with private modifications and sharing of
-official links permitted. New public redistribution and commercialization need
-permission, subject to prior grants and third-party rights. Earlier Exploration
-v1.0.2 GPL-3.0-only grants remain unaffected. See [NOTICE](NOTICE.md).
-This source-available license is not open source in the OSI sense.
-
-Maintained by [Ohgrimm](https://github.com/Ohgrimm) with AI-assisted development.
-Independent fan project, no ROM or original game assets included.
+See [LICENSE](LICENSE) and [NOTICE](NOTICE.md) for the applicable terms. Historical releases retain their original terms. Nightly builds are developed separately from the older main-branch runtime; install the linked ZIP.
